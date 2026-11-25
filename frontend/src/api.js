@@ -3,6 +3,65 @@
  */
 
 const API_BASE = '/api';
+const TOKEN_KEY = 'soc_auth_token';
+const USER_KEY = 'soc_auth_user';
+
+export function getAuthToken() {
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+export function getStoredUser() {
+  try {
+    const raw = localStorage.getItem(USER_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearAuth() {
+  localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(USER_KEY);
+}
+
+function authHeaders(extra = {}) {
+  const token = getAuthToken();
+  return token ? { ...extra, Authorization: `Bearer ${token}` } : { ...extra };
+}
+
+async function apiFetch(url, options = {}) {
+  const headers = authHeaders(options.headers || {});
+  const res = await fetch(url, { ...options, headers });
+  if (res.status === 401) {
+    clearAuth();
+    window.dispatchEvent(new Event('soc-unauthorized'));
+  }
+  return res;
+}
+
+export async function login(username, password) {
+  const res = await fetch(`${API_BASE}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Authentication failed');
+  }
+  const data = await res.json();
+  localStorage.setItem(TOKEN_KEY, data.access_token);
+  localStorage.setItem(USER_KEY, JSON.stringify(data.user));
+  return data;
+}
+
+export async function fetchCurrentUser() {
+  const res = await apiFetch(`${API_BASE}/auth/me`);
+  if (!res.ok) throw new Error('Session expired');
+  const user = await res.json();
+  localStorage.setItem(USER_KEY, JSON.stringify(user));
+  return user;
+}
 
 export async function fetchHealth() {
   const res = await fetch(`${API_BASE}/health`);
@@ -11,7 +70,7 @@ export async function fetchHealth() {
 }
 
 export async function fetchStats() {
-  const res = await fetch(`${API_BASE}/stats`);
+  const res = await apiFetch(`${API_BASE}/stats`);
   if (!res.ok) throw new Error(`Failed to fetch stats: ${res.statusText}`);
   return res.json();
 }
@@ -20,7 +79,7 @@ export async function uploadAndAnalyze(file, onProgress) {
   const formData = new FormData();
   formData.append('file', file);
 
-  const res = await fetch(`${API_BASE}/analyze`, {
+  const res = await apiFetch(`${API_BASE}/analyze`, {
     method: 'POST',
     body: formData,
   });
@@ -41,22 +100,25 @@ export async function fetchAnalyses(params = {}) {
   if (params.verdict) query.append('verdict', params.verdict);
   if (params.file_type) query.append('file_type', params.file_type);
 
-  const res = await fetch(`${API_BASE}/analyses?${query.toString()}`);
+  const res = await apiFetch(`${API_BASE}/analyses?${query.toString()}`);
   if (!res.ok) throw new Error(`Failed to fetch analyses: ${res.statusText}`);
   return res.json();
 }
 
 export async function fetchAnalysisById(id) {
-  const res = await fetch(`${API_BASE}/analyses/${id}`);
+  const res = await apiFetch(`${API_BASE}/analyses/${id}`);
   if (!res.ok) throw new Error(`Failed to fetch investigation ${id}: ${res.statusText}`);
   return res.json();
 }
 
 export async function deleteAnalysisById(id) {
-  const res = await fetch(`${API_BASE}/analyses/${id}`, {
+  const res = await apiFetch(`${API_BASE}/analyses/${id}`, {
     method: 'DELETE',
   });
-  if (!res.ok) throw new Error(`Failed to delete investigation ${id}`);
+  if (!res.ok) {
+    const errorData = await res.json().catch(() => ({}));
+    throw new Error(errorData.detail || `Failed to delete investigation ${id}`);
+  }
   return res.json();
 }
 
@@ -64,14 +126,30 @@ export function getExportUrl(id) {
   return `${API_BASE}/analyses/${id}/export`;
 }
 
+export async function downloadExportReport(id, filename = 'sample') {
+  const res = await apiFetch(`${API_BASE}/analyses/${id}/export`);
+  if (!res.ok) {
+    throw new Error('Failed to export analysis report.');
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `static_analysis_${filename}_${id.slice(0, 8)}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
 export async function fetchBundledSamples() {
-  const res = await fetch(`${API_BASE}/samples`);
+  const res = await apiFetch(`${API_BASE}/samples`);
   if (!res.ok) return [];
   return res.json();
 }
 
 export async function analyzeBundledSample(sampleName) {
-  const res = await fetch(`${API_BASE}/analyze-sample/${encodeURIComponent(sampleName)}`, {
+  const res = await apiFetch(`${API_BASE}/analyze-sample/${encodeURIComponent(sampleName)}`, {
     method: 'POST',
   });
   if (!res.ok) {
@@ -80,4 +158,3 @@ export async function analyzeBundledSample(sampleName) {
   }
   return res.json();
 }
-

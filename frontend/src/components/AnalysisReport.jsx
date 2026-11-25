@@ -17,7 +17,8 @@ import {
   ExternalLink
 } from 'lucide-react';
 import { VerdictBadge, SeverityBadge, FileTypeBadge } from './Badge';
-import { formatBytes, formatDate, copyToClipboard, getExportUrl } from '../utils';
+import { formatBytes, formatDate, copyToClipboard } from '../utils';
+import { downloadExportReport } from '../api';
 
 export default function AnalysisReport({ report, onNewAnalysis }) {
   const [activeTab, setActiveTab] = useState('summary');
@@ -131,14 +132,13 @@ export default function AnalysisReport({ report, onNewAnalysis }) {
           {/* Action buttons */}
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             {report.analysis_id && (
-              <a
-                href={getExportUrl(report.analysis_id)}
-                download={`analysis_${file.name || 'sample'}.json`}
-                className="flex items-center space-x-1.5 px-3 py-2 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700 transition-colors"
+              <button
+                onClick={() => downloadExportReport(report.analysis_id, file.name)}
+                className="flex items-center space-x-1.5 px-3 py-2 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700 transition-colors cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>Export JSON</span>
-              </a>
+              </button>
             )}
 
             {onNewAnalysis && (

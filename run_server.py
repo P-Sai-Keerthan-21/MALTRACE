@@ -4,7 +4,6 @@ Automated Malware Analysis & Threat Intelligence Platform
 Server Runner
 """
 import sys
-import os
 from pathlib import Path
 
 # Ensure paths
@@ -22,19 +21,21 @@ if VENV_PACKAGES.exists() and str(VENV_PACKAGES) not in sys.path:
     sys.path.insert(0, str(VENV_PACKAGES))
 
 import uvicorn
+from backend.config import settings
 
 if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 8000))
-    host = os.environ.get("HOST", "127.0.0.1")
-    
+    port = settings.PORT
+    host = settings.HOST
+
     print("=" * 70)
     print(" AUTOMATED MALWARE ANALYSIS & THREAT INTELLIGENCE PLATFORM ")
     print(" National Cyber Crime Investigation & Forensic Platform ")
     print("=" * 70)
-    print(f"[*] Engine: Integrated Static Malware Analysis Engine (v1.0.0)")
+    print("[*] Engine: Integrated Static Malware Analysis Engine (v1.0.0)")
+    print(f"[*] Environment: {settings.ENVIRONMENT}")
     print(f"[*] Server starting on: http://{host}:{port}")
     print(f"[*] REST API Documentation: http://{host}:{port}/docs")
-    print(f"[*] Database: data/investigations.db (SQLite)")
+    print(f"[*] Database: {settings.DATABASE_PATH.name} (SQLite WAL)")
     print("=" * 70)
-    
+
     uvicorn.run("backend.app:app", host=host, port=port, reload=False)

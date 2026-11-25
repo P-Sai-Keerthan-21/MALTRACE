@@ -29,60 +29,29 @@ A comprehensive static security audit, dependency review, code quality analysis,
 
 ### SEC-01: Absence of Authentication and Role-Based Access Control (RBAC)
 * **Severity**: **MEDIUM**
-* **Status**: **CONFIRMED**
-* **Affected File**: `backend/app.py`
-* **Code Location**: Lines 45–195 (All endpoints: `/api/analyze`, `/api/analyses`, `/api/analyses/{id}`)
-* **Why it is a problem**: Currently, all REST API endpoints are public and unauthenticated. Any client capable of reaching port 8000 on the network can upload files for analysis, view historical forensic records, download JSON reports, or delete records from the investigation vault.
-* **Recommended Solution**:
-  1. Implement OAuth2 with JWT bearer tokens (`fastapi.security.OAuth2PasswordBearer`).
-  2. Create an `analysts` database table with salted password hashes (Argon2id or bcrypt).
-  3. Define RBAC scopes: `analyst:read`, `analyst:upload`, and `admin:delete`. Require `admin:delete` to invoke `DELETE /api/analyses/{id}`.
+* **Status**: **RESOLVED (Phase 1)**
+* **Resolution**: Implemented `scrypt` salted password hashing and `PyJWT` Bearer token authentication in `backend/auth.py`, `users` table in `backend/database.py`, `analyst`/`admin` RBAC dependencies on all protected endpoints in `backend/app.py`, and frontend `LoginModal.jsx` + `api.js` Bearer flow.
 
 ---
 
 ### SEC-02: Permissive Cross-Origin Resource Sharing (CORS) Configuration
 * **Severity**: **MEDIUM**
-* **Status**: **CONFIRMED**
-* **Affected File**: `backend/app.py`
-* **Code Location**: Lines 36–42
-  ```python
-  app.add_middleware(
-      CORSMiddleware,
-      allow_origins=["*"],
-      allow_credentials=True,
-      allow_methods=["*"],
-      allow_headers=["*"],
-  )
-  ```
-* **Why it is a problem**: Wildcard `allow_origins=["*"]` allows any third-party malicious website visited in the analyst's browser to execute unauthorized cross-origin requests against `http://127.0.0.1:8000`, potentially leaking investigation hashes or submitting arbitrary payloads.
-* **Recommended Solution**: Restrict origins to explicitly authorized endpoints (e.g., `allow_origins=["http://127.0.0.1:8000", "http://localhost:5173"]`).
+* **Status**: **RESOLVED (Phase 1)**
+* **Resolution**: Replaced wildcard `allow_origins=["*"]` with explicitly configured `settings.ALLOWED_ORIGINS` from `backend/config.py` and restricted `allow_methods` and `allow_headers`.
 
 ---
 
 ### SEC-03: Ephemeral File Deletion Prevents Chain of Custody & Dynamic Re-analysis
 * **Severity**: **LOW**
-* **Status**: **CONFIRMED**
-* **Affected File**: `backend/services.py`
-* **Code Location**: Lines 116–120
-  ```python
-  try:
-      if file_path.exists():
-          file_path.unlink()
-  except Exception:
-      pass
-  ```
-* **Why it is a problem**: Deleting the quarantined sample immediately following static analysis saves disk space, but prevents subsequent dynamic sandbox execution (Milestone 2) unless the user re-uploads the sample. In legal forensic investigations, destroying the analyzed artifact breaks chain of custody.
-* **Recommended Solution**: Retain quarantined samples in `data/quarantine_uploads/` under restricted read-only permissions (`0o400`), encrypted at rest with AES-256, and provide an investigator configuration option to archive or securely wipe samples.
+* **Status**: **RESOLVED (Phase 1)**
+* **Resolution**: Quarantined samples are now stored with a `.quarantine` suffix and read-only permissions (`stat.S_IREAD`), retained per `QUARANTINE_RETAIN_SAMPLES` / `QUARANTINE_RETENTION_HOURS` in `backend/services.py`, and purged via `cleanup_expired_quarantine()` / `POST /api/quarantine/cleanup`.
 
 ---
 
 ### SEC-04: Lack of API Rate Limiting on File Submissions
 * **Severity**: **LOW**
-* **Status**: **POTENTIAL RISK**
-* **Affected File**: `backend/app.py`
-* **Code Location**: Line 73 (`POST /api/analyze`)
-* **Why it is a problem**: Without rate limiting, an automated script could flood the endpoint with hundreds of simultaneous 100MB files, exhausting server memory, CPU cores during YARA compilation, or disk storage.
-* **Recommended Solution**: Implement `slowapi` or Redis-backed token-bucket rate limiting (e.g., maximum 10 analysis submissions per minute per IP address).
+* **Status**: **RESOLVED (Phase 1)**
+* **Resolution**: Implemented thread-safe `SlidingWindowRateLimiter` in `backend/rate_limit.py` protecting `/api/auth/login`, `/api/analyze`, and `/api/analyze-sample/{sample_name}` with HTTP `429` + `Retry-After`.
 
 ---
 
@@ -100,34 +69,15 @@ A comprehensive static security audit, dependency review, code quality analysis,
 
 ### PERF-01: Synchronous Analysis Pipeline Blocking the ASGI Worker Loop
 * **Severity**: **HIGH**
-* **Status**: **CONFIRMED**
-* **Affected File**: `backend/app.py`
-* **Code Location**: Lines 102–104
-  ```python
-  try:
-      report = run_static_analysis(saved_path, safe_filename)
-      return JSONResponse(status_code=200, content=report)
-  ```
-* **Why it is a problem**: `run_static_analysis` is CPU and IO bound. In FastAPI, defining `async def analyze_file_endpoint(...)` and calling a synchronous, blocking function directly inside the async function blocks the event loop thread. If one user uploads a 95MB sample that takes 15 seconds to scan, all other API requests (such as dashboard stats or investigation history pagination) stall until the scan completes.
-* **Recommended Solution**:
-  1. Wrap synchronous analysis in `fastapi.concurrency.run_in_threadpool`:
-     ```python
-     report = await run_in_threadpool(run_static_analysis, saved_path, safe_filename)
-     ```
-  2. For production scalability, migrate long-running jobs to Celery with Redis as the broker and return an asynchronous task ID (`202 Accepted`).
+* **Status**: **RESOLVED (Phase 1)**
+* **Resolution**: Wrapped `run_static_analysis` and `stage_bundled_sample` in `fastapi.concurrency.run_in_threadpool` for both `POST /api/analyze` and `POST /api/analyze-sample/{sample_name}` in `backend/app.py`.
 
 ---
 
 ### PERF-02: SQLite Concurrency Under High Simultaneous Write Volume
 * **Severity**: **MEDIUM**
-* **Status**: **POTENTIAL RISK**
-* **Affected File**: `backend/database.py`
-* **Code Location**: Lines 8–11 (`get_db_connection`)
-* **Why it is a problem**: SQLite utilizes file-level write locking. If multiple analysts submit samples concurrently, concurrent write operations to `investigations.db` can encounter `sqlite3.OperationalError: database is locked`.
-* **Recommended Solution**:
-  1. Configure WAL (Write-Ahead Logging) mode on startup: `PRAGMA journal_mode=WAL;`.
-  2. Increase timeout: `sqlite3.connect(DATABASE_PATH, timeout=30.0)`.
-  3. For multi-node deployments, migrate to PostgreSQL.
+* **Status**: **RESOLVED (Phase 1)**
+* **Resolution**: Enabled `PRAGMA journal_mode=WAL;`, `PRAGMA synchronous=NORMAL;`, `PRAGMA busy_timeout=30000;`, `timeout=30.0`, and `db_session()` context-managed transactions in `backend/database.py`.
 
 ---
 
@@ -165,20 +115,15 @@ A comprehensive static security audit, dependency review, code quality analysis,
 
 ### CQ-02: Missing `.env` Configuration File & Hardcoded Constants
 * **Severity**: **LOW**
-* **Status**: **CONFIRMED**
-* **Affected File**: `backend/config.py`
-* **Code Location**: Lines 15–28
-* **Why it is a problem**: Configuration values like `MAX_UPLOAD_SIZE_BYTES`, `DATABASE_PATH`, and port numbers are defined in code. In production environments, administrators need to tune parameters using environment variables without modifying source files.
-* **Recommended Solution**: Integrate `pydantic-settings` to read environment variables from a `.env` file with sensible fallbacks.
+* **Status**: **RESOLVED (Phase 1)**
+* **Resolution**: Integrated `pydantic-settings` in `backend/config.py` with `.env.example` and `SecretStr` masking.
 
 ---
 
 ### CQ-03: Lack of Formal Git Version Control in Workspace
 * **Severity**: **MEDIUM**
-* **Status**: **CONFIRMED**
-* **Affected File**: Workspace Root
-* **Why it is a problem**: No `.git` directory exists in the workspace. Code changes are not tracked by commit history, branch management is unavailable, and automated change rollbacks are impossible.
-* **Recommended Solution**: Initialize git (`git init`), configure `.gitignore` (ignoring `.venv`, `node_modules`, `data/*.db`, `data/quarantine_uploads/*`), and commit the baseline code.
+* **Status**: **RESOLVED (Phase 0)**
+* **Resolution**: Initialized Git repository, configured `.gitignore`, and committed the Phase 0 baseline.
 
 ---
 

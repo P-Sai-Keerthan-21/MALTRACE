@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import Sidebar from './components/Sidebar';
 import Header from './components/Header';
+import LoginModal from './components/LoginModal';
 import OverviewView from './views/OverviewView';
 import StaticAnalysisView from './views/StaticAnalysisView';
 import DynamicAnalysisView from './views/DynamicAnalysisView';
@@ -15,10 +16,15 @@ import {
   fetchAnalysisById,
   deleteAnalysisById,
   fetchBundledSamples,
-  analyzeBundledSample
+  analyzeBundledSample,
+  getAuthToken,
+  getStoredUser,
+  clearAuth,
+  fetchCurrentUser
 } from './api';
 
 export default function App() {
+  const [user, setUser] = useState(() => (getAuthToken() ? getStoredUser() : null));
   const [activeTab, setActiveTab] = useState('overview');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
@@ -56,7 +62,22 @@ export default function App() {
   };
 
   useEffect(() => {
-    loadInitialData();
+    const handleUnauthorized = () => {
+      setUser(null);
+    };
+    window.addEventListener('soc-unauthorized', handleUnauthorized);
+    if (getAuthToken()) {
+      fetchCurrentUser()
+        .then((u) => {
+          setUser(u);
+          loadInitialData();
+        })
+        .catch(() => {
+          clearAuth();
+          setUser(null);
+        });
+    }
+    return () => window.removeEventListener('soc-unauthorized', handleUnauthorized);
   }, []);
 
   // Fetch investigations when history filters change or when history tab is activated
@@ -80,10 +101,10 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (activeTab === 'history' || activeTab === 'overview') {
+    if (user && (activeTab === 'history' || activeTab === 'overview')) {
       loadInvestigations();
     }
-  }, [activeTab, searchQuery, verdictFilter, typeFilter]);
+  }, [user, activeTab, searchQuery, verdictFilter, typeFilter]);
 
   // Handle clicking an investigation to view full report
   const handleSelectInvestigation = async (id) => {
@@ -144,6 +165,24 @@ export default function App() {
     setActiveTab('static');
   };
 
+  const handleLogout = () => {
+    clearAuth();
+    setUser(null);
+    setCurrentReport(null);
+  };
+
+  if (!user) {
+    return (
+      <LoginModal
+        onLoginSuccess={(loggedInUser) => {
+          setUser(loggedInUser);
+          loadInitialData();
+          loadInvestigations();
+        }}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#080c14] text-slate-100 flex flex-col font-sans selection:bg-cyan-500/30 selection:text-cyan-200">
       {/* Sidebar */}
@@ -164,6 +203,8 @@ export default function App() {
         <Header
           activeTab={activeTab}
           onNewAnalysis={handleNewAnalysis}
+          user={user}
+          onLogout={handleLogout}
           onRefresh={() => {
             loadInitialData();
             loadInvestigations();

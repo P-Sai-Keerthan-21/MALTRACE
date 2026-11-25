@@ -1,7 +1,7 @@
 import React from 'react';
-import { Plus, RefreshCw } from 'lucide-react';
+import { Plus, RefreshCw, LogOut, Shield } from 'lucide-react';
 
-export default function Header({ activeTab, onNewAnalysis, onRefresh }) {
+export default function Header({ activeTab, onNewAnalysis, onRefresh, user, onLogout }) {
   const titles = {
     overview: 'Investigation Overview',
     static: 'Static Malware Analysis',
@@ -62,6 +62,25 @@ export default function Header({ activeTab, onNewAnalysis, onRefresh }) {
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
           <span>SOC LIVE</span>
         </div>
+
+        {user && (
+          <div className="flex items-center space-x-2 pl-2 border-l border-slate-800">
+            <div className="flex items-center space-x-1.5 px-2.5 py-1 rounded-md bg-slate-900/90 border border-slate-800 text-[11px] font-mono text-slate-300">
+              <Shield className="w-3 h-3 text-cyan-400" />
+              <span>{user.username}</span>
+              <span className="text-[10px] uppercase text-cyan-400">({user.role})</span>
+            </div>
+            {onLogout && (
+              <button
+                onClick={onLogout}
+                className="p-2 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-800/60 border border-slate-800 transition-colors cursor-pointer"
+                title="Sign Out"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </header>
   );

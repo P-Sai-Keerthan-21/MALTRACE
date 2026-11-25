@@ -32,18 +32,19 @@
 | **Frontend UI** | Platform Settings & Status | **COMPLETED** | `frontend/src/views/SettingsView.jsx` (Parameters, YARA rules status) | Dynamic engine configuration updates via API. |
 | **Backend API** | System Health Check | **COMPLETED** | `backend/app.py` (`GET /api/health`) | Detailed system CPU/RAM telemetry metrics. |
 | **Backend API** | Real-Time Statistics | **COMPLETED** | `backend/app.py` (`GET /api/stats`), `backend/database.py` | Granular daily/weekly trend analytics. |
-| **Backend API** | Sample Analysis Upload | **COMPLETED** | `backend/app.py` (`POST /api/analyze`) | Background worker queue (Celery/Redis) for asynchronous jobs. |
+| **Backend API** | Sample Analysis Upload | **COMPLETED** | `backend/app.py` (`POST /api/analyze` via `run_in_threadpool`) | Background worker queue (Celery/Redis) for multi-node scaling. |
 | **Backend API** | Bundled Test Sample API | **COMPLETED** | `backend/app.py` (`GET /api/samples`, `POST /api/analyze-sample/{name}`) | None. |
 | **Backend API** | Historical Investigations Query | **COMPLETED** | `backend/app.py` (`GET /api/analyses`, search & filter params) | Sorting options by duration, size, or severity. |
 | **Backend API** | Single Record Retrieval | **COMPLETED** | `backend/app.py` (`GET /api/analyses/{id}`) | None. |
-| **Backend API** | Investigation Record Deletion | **COMPLETED** | `backend/app.py` (`DELETE /api/analyses/{id}`) | Soft deletion flag with trash bin recovery. |
+| **Backend API** | Investigation Record Deletion | **COMPLETED** | `backend/app.py` (`DELETE /api/analyses/{id}`, admin RBAC) | Soft deletion flag with trash bin recovery. |
 | **Backend API** | JSON Report Download | **COMPLETED** | `backend/app.py` (`GET /api/analyses/{id}/export`) | STIX 2.1 bundle export format option. |
 | **Backend API** | SPA Production Asset Serving | **COMPLETED** | `backend/app.py` (`mount("/assets")`, `serve_frontend`) | Gzip/Brotli static asset pre-compression. |
-| **Backend Security** | Quarantine Storage Isolation | **COMPLETED** | `backend/services.py` (`data/quarantine_uploads/`, UUID prefix) | Retaining quarantined sample with optional password-protected zip download. |
-| **Backend Security** | Path Traversal Sanitization | **COMPLETED** | `backend/services.py` (`sanitize_filename`, regex stripping) | None. |
-| **Backend Security** | Hard Size Limits (100MB) | **COMPLETED** | `backend/config.py`, `backend/services.py` | Per-user or per-role dynamic quota tiers. |
-| **Backend Security** | Authentication & RBAC | **NOT IMPLEMENTED** | None (All endpoints currently open without JWT or API keys) | Implement JWT authentication, analyst roles, and API keys. |
-| **Database** | Persistent SQLite Schema | **COMPLETED** | `backend/database.py` (`investigations` table, 2 B-Tree indexes) | Migration to PostgreSQL for enterprise production clusters. |
+| **Backend Security** | Quarantine Storage Isolation | **COMPLETED** | `backend/services.py` (`data/quarantine_uploads/`, `.quarantine`, `S_IREAD`, retention cleanup) | Optional AES-256 encryption at rest. |
+| **Backend Security** | Path Traversal Sanitization | **COMPLETED** | `backend/services.py` (`sanitize_filename`, root-containment check) | None. |
+| **Backend Security** | Hard Size Limits (100MB) | **COMPLETED** | `backend/config.py`, `backend/services.py` (0-byte & 100MB checks) | Per-user or per-role dynamic quota tiers. |
+| **Backend Security** | Authentication & RBAC | **COMPLETED** | `backend/auth.py`, `backend/app.py`, `frontend/src/components/LoginModal.jsx` | Refresh token rotation & MFA support. |
+| **Backend Security** | Rate Limiting & Strict CORS | **COMPLETED** | `backend/rate_limit.py`, `backend/app.py`, `backend/config.py` | Redis-backed distributed rate limiting for multi-worker deployments. |
+| **Database** | Persistent SQLite Schema (WAL) | **COMPLETED** | `backend/database.py` (`investigations` + `users` tables, WAL mode, 30s timeout) | Migration to PostgreSQL for enterprise production clusters. |
 | **Static Engine** | Magic-Byte Identification | **COMPLETED** | `static_analysis_engine/analyzer/file_type.py` | Extended formats (Mach-O, Office OLE2/OpenXML, Java `.class`). |
 | **Static Engine** | Extension Mismatch Detection | **COMPLETED** | `static_analysis_engine/analyzer/file_type.py` (`extension_mismatch`) | None. |
 | **Static Engine** | Streaming Cryptographic Hashes | **COMPLETED** | `static_analysis_engine/analyzer/hashing.py` (SHA-256, SHA-1, MD5) | SSDEEP fuzzy hashing and TLSH locality-sensitive hashing. |
@@ -66,5 +67,5 @@
 | **Threat Intel** | MITRE ATT&CK Mapping | **PARTIALLY COMPLETED** | Conceptual API categories in `strings_extractor.py` | Formal MITRE technique ID tagging (e.g., T1055, T1057). |
 | **Threat Intel** | External Threat Feed Enrichment| **NOT IMPLEMENTED** | UI roadmap only | VirusTotal, AlienVault OTX, AbuseIPDB API connectors. |
 | **DevOps / Infra**| Containerization (Docker) | **NOT IMPLEMENTED** | None found | Multi-stage Dockerfile and docker-compose.yml. |
-| **DevOps / Infra**| Git Version Control Repository | **NOT IMPLEMENTED** | No `.git` directory present in workspace | Initialize Git repository, configure `.gitignore`, initial commit. |
+| **DevOps / Infra**| Git Version Control Repository | **COMPLETED** | Initialized `.git` repository with `.gitignore` and Phase 0 baseline commit | Remote origin push & branch protection rules. |
 | **DevOps / Infra**| CI/CD Pipeline | **NOT IMPLEMENTED** | None found | GitHub Actions workflow for pytest and npm build. |

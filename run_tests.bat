@@ -23,18 +23,18 @@ if %ERRORLEVEL% NEQ 0 (
 )
 
 echo.
-echo [2/2] Running Teammate's Native Static Analysis Tests (52 Pytest Tests)...
+echo [2/2] Running Static Analysis ^& Phase 1 Security Tests (65 Pytest Tests)...
 echo -------------------------------------------------------------------------------
-%PYTHON_EXE% -m pytest "static_analysis_engine\tests"
+%PYTHON_EXE% -m pytest "static_analysis_engine\tests" "tests_phase1_hardening.py"
 if %ERRORLEVEL% NEQ 0 (
-    echo [FAIL] Static analysis engine unit tests failed!
+    echo [FAIL] Pytest suites failed!
     pause
     exit /b %ERRORLEVEL%
 )
 
 echo.
 echo ===============================================================================
-echo   [SUCCESS] ALL TEST SUITES PASSED! (64/64 Total Test Verifications)
+echo   [SUCCESS] ALL TEST SUITES PASSED! (77/77 Total Test Verifications)
 echo ===============================================================================
 echo.
 pause

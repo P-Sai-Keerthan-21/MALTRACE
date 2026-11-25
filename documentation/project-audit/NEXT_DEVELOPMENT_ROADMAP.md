@@ -35,31 +35,23 @@ gantt
 
 ---
 
-## Phase 1: Fix Existing Issues & Architectural Hardening
+## Phase 1: Fix Existing Issues & Architectural Hardening (COMPLETED)
 
 ### Task 1.1: Offload Analysis Pipeline to ThreadPool
 * **Task ID**: `TASK-HARDEN-01`
-* **Priority**: **HIGH**
-* **Dependencies**: None
-* **Description**: Wrap the synchronous CPU-bound static analysis engine call in `backend/app.py` inside `fastapi.concurrency.run_in_threadpool` or an `asyncio` executor so large file parsing does not block the ASGI event loop.
-* **Expected Outcome**: Analysis requests execute concurrently without starving dashboard polling, stats requests, or history searches.
-* **Acceptance Criteria**: Simultaneous submission of two 50MB files does not degrade response times for `GET /api/stats` (< 50ms).
+* **Status**: **COMPLETED** (Phase 1)
 
 ### Task 1.2: Enable SQLite Write-Ahead Logging (WAL) Mode & Timeouts
 * **Task ID**: `TASK-HARDEN-02`
-* **Priority**: **MEDIUM**
-* **Dependencies**: None
-* **Description**: Configure `PRAGMA journal_mode=WAL;` and `sqlite3.connect(DATABASE_PATH, timeout=30.0)` in `backend/database.py`.
-* **Expected Outcome**: Concurrency handling improved; reads no longer block writes, and simultaneous writers queue cleanly without `database is locked` exceptions.
-* **Acceptance Criteria**: Zero lock errors under concurrent load tests with 10 parallel sample submissions.
+* **Status**: **COMPLETED** (Phase 1)
 
 ### Task 1.3: Configure Strict CORS & Environment Settings via Pydantic
 * **Task ID**: `TASK-HARDEN-03`
-* **Priority**: **MEDIUM**
-* **Dependencies**: None
-* **Description**: Replace wildcard CORS with strict origin validation and create a `.env` loader via `pydantic-settings` in `backend/config.py`.
-* **Expected Outcome**: Eliminates cross-origin exposure risk and allows administrators to configure storage directories, ports, and limits via `.env`.
-* **Acceptance Criteria**: Unauthorized cross-origin requests receive CORS rejection; server boots cleanly reading parameters from `.env`.
+* **Status**: **COMPLETED** (Phase 1)
+
+### Task 1.4: JWT Authentication, RBAC, Quarantine Retention, Rate Limiting & Logging
+* **Task ID**: `TASK-HARDEN-04`
+* **Status**: **COMPLETED** (Phase 1) — Implemented ahead of original Phase 3 schedule to secure all API endpoints.
 
 ---
 
