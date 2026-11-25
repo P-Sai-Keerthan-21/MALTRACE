@@ -1,0 +1,68 @@
+import React from 'react';
+import { Plus, RefreshCw } from 'lucide-react';
+
+export default function Header({ activeTab, onNewAnalysis, onRefresh }) {
+  const titles = {
+    overview: 'Investigation Overview',
+    static: 'Static Malware Analysis',
+    dynamic: 'Dynamic Sandbox Analysis',
+    history: 'Investigation History',
+    'threat-intel': 'Threat Intelligence Feeds',
+    settings: 'Engine & Platform Settings',
+  };
+
+  const breadcrumbs = {
+    overview: ['SOC Operations', 'Dashboard'],
+    static: ['Triage & Forensics', 'Static Disassembly'],
+    dynamic: ['Behavioral Telemetry', 'Isolated Sandbox'],
+    history: ['Evidence Vault', 'Forensic Records'],
+    'threat-intel': ['Intel Sharing', 'STIX / TAXII'],
+    settings: ['Platform', 'Configuration'],
+  };
+
+  const currentCrumbs = breadcrumbs[activeTab] || ['Platform', 'View'];
+
+  return (
+    <header className="h-16 px-6 border-b border-slate-800/80 bg-[#0b101b]/90 backdrop-blur-md sticky top-0 z-20 flex items-center justify-between">
+      {/* Title & Breadcrumbs */}
+      <div>
+        <div className="flex items-center space-x-2 text-[11px] font-mono text-slate-500 uppercase tracking-wider">
+          <span>{currentCrumbs[0]}</span>
+          <span>/</span>
+          <span className="text-cyan-400 font-medium">{currentCrumbs[1]}</span>
+        </div>
+        <h1 className="text-base font-semibold text-slate-100 tracking-tight">
+          {titles[activeTab] || 'Investigation'}
+        </h1>
+      </div>
+
+      {/* Action Buttons */}
+      <div className="flex items-center space-x-3">
+        {onRefresh && (
+          <button
+            onClick={onRefresh}
+            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/60 border border-slate-800 transition-colors"
+            title="Refresh Data"
+          >
+            <RefreshCw className="w-4 h-4" />
+          </button>
+        )}
+
+        <button
+          onClick={onNewAnalysis}
+          className="flex items-center space-x-2 px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white text-xs font-medium shadow-md shadow-cyan-950 transition-all cursor-pointer"
+        >
+          <Plus className="w-4 h-4" />
+          <span>New Analysis</span>
+        </button>
+
+        <div className="h-5 w-[1px] bg-slate-800 mx-1" />
+
+        <div className="flex items-center space-x-2 px-2.5 py-1 rounded-md bg-slate-900 border border-slate-800 text-[11px] font-mono text-slate-400">
+          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+          <span>SOC LIVE</span>
+        </div>
+      </div>
+    </header>
+  );
+}

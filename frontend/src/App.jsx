@@ -1,0 +1,234 @@
+import React, { useState, useEffect } from 'react';
+import Sidebar from './components/Sidebar';
+import Header from './components/Header';
+import OverviewView from './views/OverviewView';
+import StaticAnalysisView from './views/StaticAnalysisView';
+import DynamicAnalysisView from './views/DynamicAnalysisView';
+import HistoryView from './views/HistoryView';
+import ThreatIntelView from './views/ThreatIntelView';
+import SettingsView from './views/SettingsView';
+
+import {
+  fetchHealth,
+  fetchStats,
+  fetchAnalyses,
+  fetchAnalysisById,
+  deleteAnalysisById,
+  fetchBundledSamples,
+  analyzeBundledSample
+} from './api';
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState('overview');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+
+  // Data states
+  const [health, setHealth] = useState(null);
+  const [stats, setStats] = useState(null);
+  const [bundledSamples, setBundledSamples] = useState([]);
+
+  // Static Analysis states
+  const [currentReport, setCurrentReport] = useState(null);
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+
+  // History states
+  const [investigations, setInvestigations] = useState([]);
+  const [totalCount, setTotalCount] = useState(0);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [verdictFilter, setVerdictFilter] = useState('');
+  const [typeFilter, setTypeFilter] = useState('');
+  const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+
+  // Load initial environment data
+  const loadInitialData = async () => {
+    try {
+      const [hData, sData, bSamples] = await Promise.all([
+        fetchHealth().catch(() => null),
+        fetchStats().catch(() => null),
+        fetchBundledSamples().catch(() => []),
+      ]);
+      setHealth(hData);
+      setStats(sData);
+      setBundledSamples(bSamples);
+    } catch (e) {
+      console.error('Failed to load initial metadata', e);
+    }
+  };
+
+  useEffect(() => {
+    loadInitialData();
+  }, []);
+
+  // Fetch investigations when history filters change or when history tab is activated
+  const loadInvestigations = async () => {
+    setIsLoadingHistory(true);
+    try {
+      const res = await fetchAnalyses({
+        limit: 50,
+        offset: 0,
+        search: searchQuery,
+        verdict: verdictFilter,
+        file_type: typeFilter,
+      });
+      setInvestigations(res.items || []);
+      setTotalCount(res.total || 0);
+    } catch (e) {
+      console.error('Failed to load investigations', e);
+    } finally {
+      setIsLoadingHistory(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'history' || activeTab === 'overview') {
+      loadInvestigations();
+    }
+  }, [activeTab, searchQuery, verdictFilter, typeFilter]);
+
+  // Handle clicking an investigation to view full report
+  const handleSelectInvestigation = async (id) => {
+    try {
+      const record = await fetchAnalysisById(id);
+      if (record && record.report) {
+        setCurrentReport(record.report);
+        setActiveTab('static');
+      }
+    } catch (e) {
+      console.error('Failed to load investigation report', e);
+    }
+  };
+
+  // Handle deleting an investigation
+  const handleDeleteInvestigation = async (id) => {
+    try {
+      await deleteAnalysisById(id);
+      await loadInvestigations();
+      const newStats = await fetchStats().catch(() => null);
+      if (newStats) setStats(newStats);
+      if (currentReport && currentReport.analysis_id === id) {
+        setCurrentReport(null);
+      }
+    } catch (e) {
+      console.error('Failed to delete investigation', e);
+    }
+  };
+
+  // Handle running a bundled test sample
+  const handleRunBundledSample = async (sampleName) => {
+    setIsAnalyzing(true);
+    setActiveTab('static');
+    try {
+      const report = await analyzeBundledSample(sampleName);
+      setCurrentReport(report);
+      // Refresh stats and history
+      const newStats = await fetchStats().catch(() => null);
+      if (newStats) setStats(newStats);
+      loadInvestigations();
+    } catch (e) {
+      console.error('Error running sample:', e);
+      alert(`Analysis failed: ${e.message}`);
+    } finally {
+      setIsAnalyzing(false);
+    }
+  };
+
+  // Triggered when any new analysis finishes
+  const handleAnalysisSuccess = async () => {
+    const newStats = await fetchStats().catch(() => null);
+    if (newStats) setStats(newStats);
+    loadInvestigations();
+  };
+
+  const handleNewAnalysis = () => {
+    setCurrentReport(null);
+    setActiveTab('static');
+  };
+
+  return (
+    <div className="min-h-screen bg-[#080c14] text-slate-100 flex flex-col font-sans selection:bg-cyan-500/30 selection:text-cyan-200">
+      {/* Sidebar */}
+      <Sidebar
+        activeTab={activeTab}
+        setActiveTab={setActiveTab}
+        collapsed={sidebarCollapsed}
+        setCollapsed={setSidebarCollapsed}
+        health={health}
+      />
+
+      {/* Main Content Area */}
+      <div
+        className={`flex-1 flex flex-col transition-all duration-300 ${sidebarCollapsed ? 'pl-20' : 'pl-64'
+          }`}
+      >
+        {/* Persistent Top Header */}
+        <Header
+          activeTab={activeTab}
+          onNewAnalysis={handleNewAnalysis}
+          onRefresh={() => {
+            loadInitialData();
+            loadInvestigations();
+          }}
+        />
+
+        {/* Dynamic View Body */}
+        <main className="flex-1 p-6 lg:p-8">
+          {activeTab === 'overview' && (
+            <OverviewView
+              stats={stats}
+              onNavigate={setActiveTab}
+              onSelectInvestigation={handleSelectInvestigation}
+              bundledSamples={bundledSamples}
+              onRunSample={handleRunBundledSample}
+              isLoadingSample={isAnalyzing}
+            />
+          )}
+
+          {activeTab === 'static' && (
+            <StaticAnalysisView
+              currentReport={currentReport}
+              setCurrentReport={setCurrentReport}
+              bundledSamples={bundledSamples}
+              onRunBundledSample={handleRunBundledSample}
+              isAnalyzing={isAnalyzing}
+              setIsAnalyzing={setIsAnalyzing}
+              onAnalysisSuccess={handleAnalysisSuccess}
+            />
+          )}
+
+          {activeTab === 'dynamic' && (
+            <DynamicAnalysisView />
+          )}
+
+          {activeTab === 'history' && (
+            <HistoryView
+              investigations={investigations}
+              totalCount={totalCount}
+              searchQuery={searchQuery}
+              setSearchQuery={setSearchQuery}
+              verdictFilter={verdictFilter}
+              setVerdictFilter={setVerdictFilter}
+              typeFilter={typeFilter}
+              setTypeFilter={setTypeFilter}
+              onRefresh={loadInvestigations}
+              onSelectInvestigation={handleSelectInvestigation}
+              onDeleteInvestigation={handleDeleteInvestigation}
+              isLoading={isLoadingHistory}
+            />
+          )}
+
+          {activeTab === 'threat-intel' && (
+            <ThreatIntelView />
+          )}
+
+          {activeTab === 'settings' && (
+            <SettingsView
+              health={health}
+              onRefreshHealth={loadInitialData}
+              stats={stats}
+            />
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,64 @@
+================================================================================
+  AUTOMATED MALWARE ANALYSIS & THREAT INTELLIGENCE PLATFORM (PS-02)
+  National Cyber Crime Investigation & Forensic Hackathon
+  HOW TO RUN & DEMONSTRATION GUIDE
+================================================================================
+
+1. QUICK START (ONE-CLICK LAUNCH)
+--------------------------------------------------------------------------------
+The easiest way to start the platform on Windows:
+  1. Navigate to the project root directory.
+  2. Double-click "start_platform.bat".
+  3. Your web browser will automatically open to http://127.0.0.1:8000.
+
+Alternatively, via PowerShell in the project root:
+  & "static_analysis_engine\.venv\Scripts\python.exe" run_server.py
+
+Or via Windows Command Prompt:
+  static_analysis_engine\.venv\Scripts\python.exe run_server.py
+
+
+2. ACCESSING THE APPLICATION
+--------------------------------------------------------------------------------
+Once started, access these URLs in your web browser:
+  - Main SOC Web Dashboard:   http://127.0.0.1:8000
+  - Interactive API (Swagger): http://127.0.0.1:8000/docs
+  - OpenAPI Specification:     http://127.0.0.1:8000/redoc
+
+
+3. RUNNING AUTOMATED VERIFICATION TESTS
+--------------------------------------------------------------------------------
+To verify the system integrity:
+  - Double-click "run_tests.bat"
+  OR run in PowerShell:
+    & "static_analysis_engine\.venv\Scripts\python.exe" tests_backend.py
+    & "static_analysis_engine\.venv\Scripts\python.exe" -m pytest "static_analysis_engine\tests"
+
+Expected Result: 64 total tests passing (12 backend checkpoints + 52 pytest unit tests).
+
+
+4. STEP-BY-STEP REVIEWER DEMO WALKTHROUGH
+--------------------------------------------------------------------------------
+Step 1: Open http://127.0.0.1:8000
+        Review the SOC dark theme interface and live KPI cards.
+Step 2: On Overview or Static Analysis, click the test sample button "sample_pe.exe".
+        Watch the multi-stage analysis progress bar.
+        Inspect the generated report (Likely Malicious, YARA matches, Hashes,
+        disassembled PE sections, extracted URLs and process injection APIs).
+Step 3: Click "sample_clean.txt" to verify zero false positives on clean files.
+Step 4: Drag and drop any custom file (.exe, .dll, .pdf, .elf, .apk, .zip).
+Step 5: Go to "Investigation History" to search, filter, view past reports, or delete records.
+Step 6: Click "Dynamic Analysis" and "Threat Intelligence" in the sidebar to review
+        the planned Milestone 2 and Milestone 3 architecture blueprints.
+
+
+5. USEFUL TROUBLESHOOTING COMMANDS
+--------------------------------------------------------------------------------
+- Port 8000 already in use:
+    netstat -ano | findstr :8000
+    taskkill /F /PID <PID>
+
+- Reset database to clean zero-state before presentation:
+    Remove-Item "data\investigations.db"
+
+================================================================================

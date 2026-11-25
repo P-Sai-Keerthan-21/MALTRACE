@@ -1,0 +1,5 @@
+pefile>=2023.2.7
+pyelftools>=0.30
+pypdf>=4.0.0
+pytest>=7.4
+yara-python>=4.3.0

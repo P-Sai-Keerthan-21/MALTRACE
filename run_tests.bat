@@ -1,0 +1,40 @@
+@echo off
+title Automated Malware Analysis - Test Runner
+color 0A
+
+echo ===============================================================================
+echo   AUTOMATED MALWARE ANALYSIS PLATFORM - VERIFICATION TEST RUNNER
+echo ===============================================================================
+echo.
+
+if exist "static_analysis_engine\.venv\Scripts\python.exe" (
+    set "PYTHON_EXE=static_analysis_engine\.venv\Scripts\python.exe"
+) else (
+    set "PYTHON_EXE=python"
+)
+
+echo [1/2] Running Backend ^& API Integration Tests (12 Checkpoints)...
+echo -------------------------------------------------------------------------------
+%PYTHON_EXE% tests_backend.py
+if %ERRORLEVEL% NEQ 0 (
+    echo [FAIL] Backend integration tests failed!
+    pause
+    exit /b %ERRORLEVEL%
+)
+
+echo.
+echo [2/2] Running Teammate's Native Static Analysis Tests (52 Pytest Tests)...
+echo -------------------------------------------------------------------------------
+%PYTHON_EXE% -m pytest "static_analysis_engine\tests"
+if %ERRORLEVEL% NEQ 0 (
+    echo [FAIL] Static analysis engine unit tests failed!
+    pause
+    exit /b %ERRORLEVEL%
+)
+
+echo.
+echo ===============================================================================
+echo   [SUCCESS] ALL TEST SUITES PASSED! (64/64 Total Test Verifications)
+echo ===============================================================================
+echo.
+pause
