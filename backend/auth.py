@@ -119,6 +119,18 @@ def authenticate_user(username: str, password: str) -> Optional[Dict[str, Any]]:
 
 def seed_default_users() -> None:
     """Seed initial admin and analyst accounts only when the users table is empty."""
+    if settings._ephemeral_jwt_secret:
+        logger.warning(
+            "JWT_SECRET_KEY not set in environment; generated an ephemeral development signing key. "
+            "Set JWT_SECRET_KEY in .env for persistent sessions or production."
+        )
+    if settings._using_default_passwords:
+        logger.warning(
+            "Using development fallback bootstrap credentials (ENVIRONMENT=%s). "
+            "Configure DEFAULT_ADMIN_PASSWORD and DEFAULT_ANALYST_PASSWORD in .env for production.",
+            settings.ENVIRONMENT,
+        )
+
     if count_users() > 0:
         return
 

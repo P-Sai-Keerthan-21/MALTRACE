@@ -43,8 +43,8 @@ A comprehensive static security audit, dependency review, code quality analysis,
 
 ### SEC-03: Ephemeral File Deletion Prevents Chain of Custody & Dynamic Re-analysis
 * **Severity**: **LOW**
-* **Status**: **RESOLVED (Phase 1)**
-* **Resolution**: Quarantined samples are now stored with a `.quarantine` suffix and read-only permissions (`stat.S_IREAD`), retained per `QUARANTINE_RETAIN_SAMPLES` / `QUARANTINE_RETENTION_HOURS` in `backend/services.py`, and purged via `cleanup_expired_quarantine()` / `POST /api/quarantine/cleanup`.
+* **Status**: **RESOLVED (Phase 1 & 1.1)**
+* **Resolution**: Quarantined samples are stored with a `.quarantine` suffix and read-only permissions (`stat.S_IREAD`), retained per `QUARANTINE_RETAIN_SAMPLES` / `QUARANTINE_RETENTION_HOURS`, and deleted safely via `validate_quarantine_ref()` + `delete_quarantined_sample()` when an investigation is deleted (`DELETE /api/analyses/{id}`). Note: `.quarantine` and read-only permissions are not OS-level execution isolation; Linux production hosts should mount quarantine storage with `noexec` and dynamic analysis must run in isolated sandboxes.
 
 ---
 

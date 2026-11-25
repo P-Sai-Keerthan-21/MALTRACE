@@ -277,3 +277,49 @@ def cleanup_expired_quarantine(max_age_hours: Optional[int] = None) -> Dict[str,
 
     logger.info("Quarantine cleanup: removed=%d freed_bytes=%d", removed_files, freed_bytes)
     return {"removed_files": removed_files, "freed_bytes": freed_bytes}
+
+
+def validate_quarantine_ref(quarantine_ref: str) -> Path:
+    """
+    Validate that a stored quarantine reference is a safe, non-traversing
+    `.quarantine` filename strictly inside UPLOADS_DIR.
+    """
+    if not quarantine_ref or not isinstance(quarantine_ref, str):
+        raise ValueError("Invalid quarantine reference.")
+    if "\x00" in quarantine_ref or "/" in quarantine_ref or "\\" in quarantine_ref or ".." in quarantine_ref:
+        raise ValueError("Path traversal detected in quarantine reference.")
+    if os.path.basename(quarantine_ref) != quarantine_ref:
+        raise ValueError("Invalid quarantine filename.")
+    if not quarantine_ref.endswith(".quarantine"):
+        raise ValueError("Quarantine reference must target a .quarantine artifact.")
+
+    uploads_root = UPLOADS_DIR.resolve()
+    target = (UPLOADS_DIR / quarantine_ref).resolve()
+    if uploads_root not in target.parents:
+        raise ValueError("Quarantine path escapes quarantine directory.")
+    return target
+
+
+def delete_quarantined_sample(quarantine_ref: str) -> Dict[str, Any]:
+    """
+    Safely delete a single quarantined sample by validated reference.
+    Handles missing files and OS errors without exposing internal paths.
+    """
+    target = validate_quarantine_ref(quarantine_ref)
+    if not target.exists():
+        logger.info("Quarantine artifact already missing: %s", target.name)
+        return {"status": "missing", "deleted": False}
+    if not target.is_file():
+        raise ValueError("Quarantine target is not a regular file.")
+
+    try:
+        try:
+            os.chmod(target, stat.S_IWRITE | stat.S_IREAD)
+        except OSError:
+            pass
+        target.unlink()
+        logger.info("Quarantine artifact removed: %s", target.name)
+        return {"status": "removed", "deleted": True}
+    except OSError as exc:
+        logger.error("Failed to remove quarantine artifact %s: %s", target.name, type(exc).__name__)
+        return {"status": "error", "deleted": False}

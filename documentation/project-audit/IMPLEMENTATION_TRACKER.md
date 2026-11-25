@@ -36,7 +36,7 @@
 | **Backend API** | Bundled Test Sample API | **COMPLETED** | `backend/app.py` (`GET /api/samples`, `POST /api/analyze-sample/{name}`) | None. |
 | **Backend API** | Historical Investigations Query | **COMPLETED** | `backend/app.py` (`GET /api/analyses`, search & filter params) | Sorting options by duration, size, or severity. |
 | **Backend API** | Single Record Retrieval | **COMPLETED** | `backend/app.py` (`GET /api/analyses/{id}`) | None. |
-| **Backend API** | Investigation Record Deletion | **COMPLETED** | `backend/app.py` (`DELETE /api/analyses/{id}`, admin RBAC) | Soft deletion flag with trash bin recovery. |
+| **Backend API** | Investigation Record Deletion | **COMPLETED** | `backend/app.py` (`DELETE /api/analyses/{id}`, admin RBAC + path-safe quarantine cleanup) | Soft deletion flag with trash bin recovery. |
 | **Backend API** | JSON Report Download | **COMPLETED** | `backend/app.py` (`GET /api/analyses/{id}/export`) | STIX 2.1 bundle export format option. |
 | **Backend API** | SPA Production Asset Serving | **COMPLETED** | `backend/app.py` (`mount("/assets")`, `serve_frontend`) | Gzip/Brotli static asset pre-compression. |
 | **Backend Security** | Quarantine Storage Isolation | **COMPLETED** | `backend/services.py` (`data/quarantine_uploads/`, `.quarantine`, `S_IREAD`, retention cleanup) | Optional AES-256 encryption at rest. |

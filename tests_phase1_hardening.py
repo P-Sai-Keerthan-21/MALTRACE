@@ -215,10 +215,9 @@ def test_upload_stored_non_executable_and_cleanup(client):
     assert q_path.exists()
     assert not (q_path.stat().st_mode & stat.S_IWRITE)
 
-    # Clean up test record & quarantined file
+    # Clean up test record (which now also safely removes the quarantined file)
     client.delete(f"/api/analyses/{data['analysis_id']}", headers={"Authorization": f"Bearer {admin_token}"})
-    os.chmod(q_path, stat.S_IWRITE | stat.S_IREAD)
-    q_path.unlink()
+    assert not q_path.exists()
 
     # Verify expired quarantine cleanup works
     old_file = UPLOADS_DIR / "expired_test.quarantine"

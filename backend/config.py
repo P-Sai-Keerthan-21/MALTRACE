@@ -1,12 +1,39 @@
-import os
 import secrets
 from pathlib import Path
-from typing import List
-from pydantic import Field, SecretStr, field_validator
+from typing import List, Optional
+from pydantic import Field, PrivateAttr, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Base project paths
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+_KNOWN_WEAK_SECRETS = {
+    "",
+    "changeme",
+    "secret",
+    "dev-secret",
+    "replace-with-strong-random-secret",
+    "your-secret-key",
+    "admin",
+    "password",
+    "admin@soc2026!",
+    "analyst@soc2026!",
+}
+
+_DEV_DEFAULT_ADMIN_PW = "Admin@SOC2026!"
+_DEV_DEFAULT_ANALYST_PW = "Analyst@SOC2026!"
+
+
+def _is_weak_secret(value: str, min_bytes: int = 32) -> bool:
+    stripped = value.strip()
+    if stripped.lower() in _KNOWN_WEAK_SECRETS:
+        return True
+    if len(stripped.encode("utf-8")) < min_bytes:
+        return True
+    # Reject trivial repeated characters (e.g., "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    if len(set(stripped)) < 8:
+        return True
+    return False
 
 
 class Settings(BaseSettings):
@@ -49,21 +76,15 @@ class Settings(BaseSettings):
     )
 
     # Authentication & JWT (Secrets masked via SecretStr)
-    JWT_SECRET_KEY: SecretStr = Field(
-        default_factory=lambda: SecretStr(secrets.token_urlsafe(32))
-    )
+    JWT_SECRET_KEY: Optional[SecretStr] = None
     JWT_ALGORITHM: str = "HS256"
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
 
     # Initial bootstrap credentials (used only if users table is empty)
     DEFAULT_ADMIN_USERNAME: str = "admin"
-    DEFAULT_ADMIN_PASSWORD: SecretStr = Field(
-        default_factory=lambda: SecretStr("Admin@SOC2026!")
-    )
+    DEFAULT_ADMIN_PASSWORD: Optional[SecretStr] = None
     DEFAULT_ANALYST_USERNAME: str = "analyst"
-    DEFAULT_ANALYST_PASSWORD: SecretStr = Field(
-        default_factory=lambda: SecretStr("Analyst@SOC2026!")
-    )
+    DEFAULT_ANALYST_PASSWORD: Optional[SecretStr] = None
 
     # Future Dynamic Sandbox Placeholders (Milestone 2)
     SANDBOX_ENABLED: bool = False
@@ -72,12 +93,71 @@ class Settings(BaseSettings):
     SANDBOX_API_KEY: SecretStr = Field(default_factory=lambda: SecretStr(""))
     SANDBOX_TIMEOUT_SECONDS: int = 120
 
+    # Internal flags (never serialized or logged)
+    _ephemeral_jwt_secret: bool = PrivateAttr(default=False)
+    _using_default_passwords: bool = PrivateAttr(default=False)
+
     @field_validator("ALLOWED_ORIGINS", mode="before")
     @classmethod
     def parse_allowed_origins(cls, v):
         if isinstance(v, str):
             return [origin.strip() for origin in v.split(",") if origin.strip()]
         return v
+
+    @model_validator(mode="after")
+    def validate_security_configuration(self) -> "Settings":
+        env = self.ENVIRONMENT.strip().lower()
+        is_prod = env == "production"
+
+        # 1. Validate JWT_SECRET_KEY
+        raw_jwt = self.JWT_SECRET_KEY.get_secret_value().strip() if self.JWT_SECRET_KEY else ""
+        if is_prod:
+            if not raw_jwt:
+                raise ValueError(
+                    "PRODUCTION SECURITY ERROR: JWT_SECRET_KEY must be explicitly set when ENVIRONMENT=production."
+                )
+            if _is_weak_secret(raw_jwt, min_bytes=32):
+                raise ValueError(
+                    "PRODUCTION SECURITY ERROR: JWT_SECRET_KEY is too weak or uses a known placeholder/default; "
+                    "provide at least 32 bytes of unpredictable random material."
+                )
+        else:
+            if not raw_jwt:
+                self.JWT_SECRET_KEY = SecretStr(secrets.token_urlsafe(32))
+                self._ephemeral_jwt_secret = True
+
+        # 2. Validate bootstrap credentials
+        raw_admin_pw = (
+            self.DEFAULT_ADMIN_PASSWORD.get_secret_value().strip()
+            if self.DEFAULT_ADMIN_PASSWORD
+            else ""
+        )
+        raw_analyst_pw = (
+            self.DEFAULT_ANALYST_PASSWORD.get_secret_value().strip()
+            if self.DEFAULT_ANALYST_PASSWORD
+            else ""
+        )
+
+        if is_prod:
+            if not raw_admin_pw or _is_weak_secret(raw_admin_pw, min_bytes=12):
+                raise ValueError(
+                    "PRODUCTION SECURITY ERROR: DEFAULT_ADMIN_PASSWORD must be explicitly configured "
+                    "with a strong non-default password (>= 12 chars) when ENVIRONMENT=production."
+                )
+            if not raw_analyst_pw or _is_weak_secret(raw_analyst_pw, min_bytes=12):
+                raise ValueError(
+                    "PRODUCTION SECURITY ERROR: DEFAULT_ANALYST_PASSWORD must be explicitly configured "
+                    "with a strong non-default password (>= 12 chars) when ENVIRONMENT=production."
+                )
+        else:
+            if not raw_admin_pw:
+                self.DEFAULT_ADMIN_PASSWORD = SecretStr(_DEV_DEFAULT_ADMIN_PW)
+                self._using_default_passwords = True
+            if not raw_analyst_pw:
+                self.DEFAULT_ANALYST_PASSWORD = SecretStr(_DEV_DEFAULT_ANALYST_PW)
+                self._using_default_passwords = True
+
+        return self
 
 
 settings = Settings()
@@ -112,5 +192,5 @@ ALLOWED_EXTENSIONS = {
 
 # Platform Metadata
 PLATFORM_NAME = "Automated Malware Analysis & Threat Intelligence Platform"
-PLATFORM_VERSION = "1.1.0"
+PLATFORM_VERSION = "1.1.1"
 STAGE_NAME = "Milestone 1 (Hardened) — Static Analysis & Forensics"

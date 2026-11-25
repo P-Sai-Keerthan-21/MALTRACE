@@ -33,6 +33,8 @@ from .services import (
     run_static_analysis,
     sanitize_filename,
     cleanup_expired_quarantine,
+    validate_quarantine_ref,
+    delete_quarantined_sample,
 )
 from .auth import (
     authenticate_user,
@@ -322,12 +324,44 @@ def get_analysis_details(analysis_id: str, _user: dict = Depends(require_analyst
 
 @app.delete("/api/analyses/{analysis_id}")
 def delete_analysis(analysis_id: str, current_user: dict = Depends(require_admin)):
-    """Deletes an investigation record from history (administrator role required)."""
-    success = delete_investigation(analysis_id)
+    """Deletes an investigation record and its associated quarantine artifact (admin only)."""
+    record = get_investigation_by_id(analysis_id)
+    if not record:
+        raise HTTPException(status_code=404, detail="Investigation record not found or already deleted.")
+
+    quarantine_ref = record.get("quarantine_path")
+    if quarantine_ref:
+        try:
+            validate_quarantine_ref(quarantine_ref)
+        except ValueError:
+            logger.warning("Rejected invalid quarantine reference on delete: id=%s", analysis_id[:8])
+            raise HTTPException(status_code=400, detail="Invalid quarantine file reference.")
+
+    try:
+        success = delete_investigation(analysis_id)
+    except Exception as exc:
+        logger.error("Database failure deleting investigation %s: %s", analysis_id[:8], type(exc).__name__)
+        raise HTTPException(status_code=500, detail="Failed to delete investigation record.")
+
     if not success:
         raise HTTPException(status_code=404, detail="Investigation record not found or already deleted.")
-    logger.info("Investigation deleted: id=%s by admin=%s", analysis_id[:8], current_user["username"])
-    return {"status": "success", "message": "Investigation record deleted successfully."}
+
+    quarantine_status = "none"
+    if quarantine_ref:
+        cleanup_res = delete_quarantined_sample(quarantine_ref)
+        quarantine_status = cleanup_res["status"]
+
+    logger.info(
+        "Investigation deleted: id=%s by admin=%s quarantine_cleanup=%s",
+        analysis_id[:8],
+        current_user["username"],
+        quarantine_status,
+    )
+    return {
+        "status": "success",
+        "message": "Investigation record deleted successfully.",
+        "quarantine_cleanup": quarantine_status,
+    }
 
 
 @app.get("/api/analyses/{analysis_id}/export")
