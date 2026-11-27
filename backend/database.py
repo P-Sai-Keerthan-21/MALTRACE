@@ -87,11 +87,75 @@ def init_db() -> None:
         """)
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_users_username ON users(username)")
 
+        # Normalized extracted strings table (PERF-03)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS investigation_strings (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                investigation_id TEXT NOT NULL,
+                offset INTEGER,
+                encoding TEXT NOT NULL,
+                value TEXT NOT NULL,
+                FOREIGN KEY (investigation_id) REFERENCES investigations(id) ON DELETE CASCADE
+            )
+        """)
+        cursor.execute(
+            "CREATE INDEX IF NOT EXISTS idx_inv_strings_inv_id ON investigation_strings(investigation_id)"
+        )
+        cursor.execute(
+            "CREATE INDEX IF NOT EXISTS idx_inv_strings_inv_enc ON investigation_strings(investigation_id, encoding)"
+        )
+
     logger.info("Database initialized (SQLite WAL mode enabled)")
 
 
+def _extract_normalized_strings(investigation_id: str, report: Any) -> tuple[Any, List[tuple]]:
+    """
+    Separate large ascii/utf16le string arrays from report_json into normalized
+    rows for investigation_strings, keeping summary/IOCs/metadata intact.
+    """
+    if not isinstance(report, dict):
+        return report, []
+
+    strings_section = report.get("strings")
+    if not isinstance(strings_section, dict):
+        return report, []
+
+    ascii_list = strings_section.get("ascii") or []
+    utf16_list = strings_section.get("utf16le") or []
+    rows: List[tuple] = []
+
+    for item in ascii_list:
+        if isinstance(item, dict) and "value" in item:
+            rows.append((investigation_id, item.get("offset"), "ASCII", str(item["value"])))
+        elif isinstance(item, str):
+            rows.append((investigation_id, None, "ASCII", item))
+
+    for item in utf16_list:
+        if isinstance(item, dict) and "value" in item:
+            rows.append((investigation_id, item.get("offset"), "UTF-16LE", str(item["value"])))
+        elif isinstance(item, str):
+            rows.append((investigation_id, None, "UTF-16LE", item))
+
+    if not rows:
+        return report, []
+
+    # Compact copy for report_json storage (preserves original dict for caller)
+    compact_strings = dict(strings_section)
+    compact_strings["ascii"] = []
+    compact_strings["utf16le"] = []
+    compact_report = dict(report)
+    compact_report["strings"] = compact_strings
+    return compact_report, rows
+
+
 def save_investigation(record: Dict[str, Any]) -> str:
-    """Persist or update an investigation record safely within a transaction."""
+    """Persist or update an investigation record and normalized strings atomically."""
+    inv_id = record["id"]
+    compact_report, string_rows = _extract_normalized_strings(inv_id, record["report"])
+    report_payload = (
+        json.dumps(compact_report) if isinstance(compact_report, dict) else compact_report
+    )
+
     with db_session() as conn:
         cursor = conn.cursor()
         cursor.execute("""
@@ -102,7 +166,7 @@ def save_investigation(record: Dict[str, Any]) -> str:
                 submitted_by, quarantine_path, error_message
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
-            record["id"],
+            inv_id,
             record["filename"],
             record["sha256"],
             record.get("sha1"),
@@ -116,12 +180,18 @@ def save_investigation(record: Dict[str, Any]) -> str:
             record.get("status"),
             record.get("duration_ms", 0.0),
             record.get("created_at") or utc_now_iso(),
-            json.dumps(record["report"]) if isinstance(record["report"], dict) else record["report"],
+            report_payload,
             record.get("submitted_by"),
             record.get("quarantine_path"),
             record.get("error_message"),
         ))
-        return record["id"]
+        cursor.execute("DELETE FROM investigation_strings WHERE investigation_id = ?", (inv_id,))
+        if string_rows:
+            cursor.executemany(
+                "INSERT INTO investigation_strings (investigation_id, offset, encoding, value) VALUES (?, ?, ?, ?)",
+                string_rows,
+            )
+        return inv_id
 
 
 def get_investigations(
@@ -187,6 +257,131 @@ def delete_investigation(investigation_id: str) -> bool:
         cursor = conn.cursor()
         cursor.execute("DELETE FROM investigations WHERE id = ?", (investigation_id,))
         return cursor.rowcount > 0
+
+
+def get_investigation_strings(
+    investigation_id: str,
+    limit: int = 100,
+    offset: int = 0,
+    search: Optional[str] = None,
+    encoding: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """
+    Retrieve paginated, filtered strings for an investigation from the normalized
+    investigation_strings table, falling back to legacy report_json if needed.
+    """
+    with db_session() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT report_json FROM investigations WHERE id = ?", (investigation_id,))
+        inv_row = cursor.fetchone()
+        if not inv_row:
+            return None
+
+        cursor.execute(
+            "SELECT COUNT(*) FROM investigation_strings WHERE investigation_id = ?",
+            (investigation_id,),
+        )
+        normalized_count = cursor.fetchone()[0]
+
+        enc_norm = None
+        if encoding and encoding.strip().lower() not in ("", "all"):
+            low = encoding.strip().lower()
+            if low == "ascii":
+                enc_norm = "ASCII"
+            elif low in ("utf16", "utf-16", "utf16le", "utf-16le"):
+                enc_norm = "UTF-16LE"
+
+        if normalized_count > 0:
+            where = " FROM investigation_strings WHERE investigation_id = ?"
+            params: List[Any] = [investigation_id]
+
+            if enc_norm:
+                where += " AND encoding = ?"
+                params.append(enc_norm)
+
+            if search and isinstance(search, str) and search.strip():
+                where += " AND value LIKE ?"
+                params.append(f"%{search.strip()}%")
+
+            cursor.execute(f"SELECT COUNT(*){where}", params)
+            total = cursor.fetchone()[0]
+
+            cursor.execute(
+                f"SELECT offset, encoding, value{where} ORDER BY id ASC LIMIT ? OFFSET ?",
+                params + [limit, offset],
+            )
+            items = [dict(r) for r in cursor.fetchall()]
+            return {
+                "total": total,
+                "items": items,
+                "limit": limit,
+                "offset": offset,
+                "source": "normalized",
+            }
+
+        # Legacy fallback for records created before Phase 2
+        report = json.loads(inv_row["report_json"])
+        strings_sec = report.get("strings") or {}
+        combined: List[Dict[str, Any]] = []
+        if not enc_norm or enc_norm == "ASCII":
+            for s in strings_sec.get("ascii") or []:
+                if isinstance(s, dict):
+                    combined.append({"offset": s.get("offset"), "encoding": "ASCII", "value": s.get("value", "")})
+        if not enc_norm or enc_norm == "UTF-16LE":
+            for s in strings_sec.get("utf16le") or []:
+                if isinstance(s, dict):
+                    combined.append({"offset": s.get("offset"), "encoding": "UTF-16LE", "value": s.get("value", "")})
+
+        if search and isinstance(search, str) and search.strip():
+            needle = search.strip().lower()
+            combined = [s for s in combined if needle in str(s.get("value", "")).lower()]
+
+        total = len(combined)
+        paged = combined[offset : offset + limit]
+        return {
+            "total": total,
+            "items": paged,
+            "limit": limit,
+            "offset": offset,
+            "source": "legacy_fallback",
+        }
+
+
+def hydrate_report_strings(investigation_id: str, report: Dict[str, Any]) -> Dict[str, Any]:
+    """Re-attach normalized strings into a report dict for full JSON export."""
+    if not isinstance(report, dict):
+        return report
+    strings_sec = report.get("strings")
+    if not isinstance(strings_sec, dict):
+        return report
+    if (strings_sec.get("ascii") or []) or (strings_sec.get("utf16le") or []):
+        return report
+
+    with db_session() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT offset, encoding, value FROM investigation_strings WHERE investigation_id = ? ORDER BY id ASC",
+            (investigation_id,),
+        )
+        rows = cursor.fetchall()
+
+    if not rows:
+        return report
+
+    ascii_items = []
+    utf16_items = []
+    for r in rows:
+        entry = {"offset": r["offset"], "value": r["value"]}
+        if r["encoding"] == "UTF-16LE":
+            utf16_items.append(entry)
+        else:
+            ascii_items.append(entry)
+
+    hydrated = dict(report)
+    hydrated["strings"] = dict(strings_sec)
+    hydrated["strings"]["ascii"] = ascii_items
+    hydrated["strings"]["utf16le"] = utf16_items
+    return hydrated
 
 
 def get_stats() -> Dict[str, Any]:

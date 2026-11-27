@@ -128,6 +128,11 @@ export default function SettingsView({ health, onRefreshHealth, stats }) {
               <span className="text-slate-400">Stored Analysis Records:</span>
               <span className="font-mono text-white font-bold">{stats?.total_samples ?? 0} records</span>
             </div>
+
+            <div className="flex justify-between py-2 border-t border-slate-800/60 font-sans">
+              <span className="text-slate-400">Quarantine Retention:</span>
+              <span className="font-mono text-cyan-300">{health?.quarantine_retention_hours ?? 168} hours</span>
+            </div>
           </div>
         </div>
 
@@ -142,9 +147,9 @@ export default function SettingsView({ health, onRefreshHealth, stats }) {
 
           <ul className="text-xs text-slate-300 space-y-2.5 list-disc list-inside leading-relaxed">
             <li><strong className="text-white">Strict Non-Execution:</strong> Uploaded binaries are read strictly as data bytes; never executed or dynamically loaded.</li>
-            <li><strong className="text-white">Isolated Quarantine:</strong> Files stored with randomized identifiers outside the web server root.</li>
-            <li><strong className="text-white">Path Traversal Protection:</strong> All upload filenames stripped of directory traversal sequences.</li>
-            <li><strong className="text-white">Safe Cleanup:</strong> Quarantined temporary files cleared immediately following static inspection.</li>
+            <li><strong className="text-white">Isolated Quarantine:</strong> Files stored with randomized UUID prefixes and <code className="text-cyan-300">.quarantine</code> suffix outside the web server root.</li>
+            <li><strong className="text-white">Path Traversal Protection:</strong> All upload filenames and quarantine references validated for strict directory containment.</li>
+            <li><strong className="text-white">RBAC &amp; Safe Cleanup:</strong> Investigation deletion requires administrator role and removes associated quarantine artifacts.</li>
           </ul>
         </div>
       </div>

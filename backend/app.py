@@ -21,6 +21,8 @@ from .database import (
     init_db,
     get_investigations,
     get_investigation_by_id,
+    get_investigation_strings,
+    hydrate_report_strings,
     delete_investigation,
     get_stats,
     get_user_by_username,
@@ -322,6 +324,33 @@ def get_analysis_details(analysis_id: str, _user: dict = Depends(require_analyst
     return record
 
 
+@app.get("/api/analyses/{analysis_id}/strings")
+def get_analysis_strings(
+    analysis_id: str,
+    limit: int = 100,
+    offset: int = 0,
+    search: Optional[str] = None,
+    encoding: Optional[str] = None,
+    _user: dict = Depends(require_analyst),
+):
+    """Retrieves paginated, filtered extracted strings for an investigation (PERF-03)."""
+    if limit < 1 or limit > 500:
+        raise HTTPException(status_code=400, detail="limit must be between 1 and 500.")
+    if offset < 0:
+        raise HTTPException(status_code=400, detail="offset must be non-negative.")
+
+    result = get_investigation_strings(
+        investigation_id=analysis_id,
+        limit=limit,
+        offset=offset,
+        search=search,
+        encoding=encoding,
+    )
+    if result is None:
+        raise HTTPException(status_code=404, detail="Investigation record not found.")
+    return result
+
+
 @app.delete("/api/analyses/{analysis_id}")
 def delete_analysis(analysis_id: str, current_user: dict = Depends(require_admin)):
     """Deletes an investigation record and its associated quarantine artifact (admin only)."""
@@ -371,7 +400,7 @@ def export_analysis_json(analysis_id: str, _user: dict = Depends(require_analyst
     if not record:
         raise HTTPException(status_code=404, detail="Investigation record not found.")
 
-    report = record.get("report")
+    report = hydrate_report_strings(analysis_id, record.get("report"))
     safe_name = sanitize_filename(record.get("filename", "sample"))
     safe_download_name = f"static_analysis_{safe_name}_{analysis_id[:8]}.json"
 

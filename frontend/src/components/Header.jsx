@@ -1,7 +1,7 @@
 import React from 'react';
-import { Plus, RefreshCw, LogOut, Shield } from 'lucide-react';
+import { Plus, RefreshCw, LogOut, Shield, Menu } from 'lucide-react';
 
-export default function Header({ activeTab, onNewAnalysis, onRefresh, user, onLogout }) {
+export default function Header({ activeTab, onNewAnalysis, onRefresh, user, onLogout, onOpenMobileMenu }) {
   const titles = {
     overview: 'Investigation Overview',
     static: 'Static Malware Analysis',
@@ -23,17 +23,29 @@ export default function Header({ activeTab, onNewAnalysis, onRefresh, user, onLo
   const currentCrumbs = breadcrumbs[activeTab] || ['Platform', 'View'];
 
   return (
-    <header className="h-16 px-6 border-b border-slate-800/80 bg-[#0b101b]/90 backdrop-blur-md sticky top-0 z-20 flex items-center justify-between">
+    <header className="h-16 px-4 sm:px-6 border-b border-slate-800/80 bg-[#0b101b]/90 backdrop-blur-md sticky top-0 z-20 flex items-center justify-between gap-2">
       {/* Title & Breadcrumbs */}
-      <div>
-        <div className="flex items-center space-x-2 text-[11px] font-mono text-slate-500 uppercase tracking-wider">
-          <span>{currentCrumbs[0]}</span>
-          <span>/</span>
-          <span className="text-cyan-400 font-medium">{currentCrumbs[1]}</span>
+      <div className="flex items-center space-x-3 min-w-0">
+        {onOpenMobileMenu && (
+          <button
+            type="button"
+            onClick={onOpenMobileMenu}
+            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/60 border border-slate-800 md:hidden cursor-pointer"
+            aria-label="Open navigation menu"
+          >
+            <Menu className="w-4 h-4" />
+          </button>
+        )}
+        <div className="min-w-0">
+          <div className="hidden sm:flex items-center space-x-2 text-[11px] font-mono text-slate-500 uppercase tracking-wider">
+            <span>{currentCrumbs[0]}</span>
+            <span>/</span>
+            <span className="text-cyan-400 font-medium">{currentCrumbs[1]}</span>
+          </div>
+          <h1 className="text-sm sm:text-base font-semibold text-slate-100 tracking-tight truncate">
+            {titles[activeTab] || 'Investigation'}
+          </h1>
         </div>
-        <h1 className="text-base font-semibold text-slate-100 tracking-tight">
-          {titles[activeTab] || 'Investigation'}
-        </h1>
       </div>
 
       {/* Action Buttons */}

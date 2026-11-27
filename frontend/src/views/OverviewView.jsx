@@ -243,8 +243,8 @@ export default function OverviewView({ stats, onNavigate, onSelectInvestigation,
         </div>
 
         {recent.length > 0 ? (
-          <div className="rounded-xl border border-slate-800 bg-[#0c1220] overflow-hidden">
-            <table className="w-full text-left font-mono text-xs">
+          <div className="rounded-xl border border-slate-800 bg-[#0c1220] overflow-x-auto">
+            <table className="w-full min-w-[640px] text-left font-mono text-xs">
               <thead className="bg-slate-900/80 border-b border-slate-800 text-[11px] text-slate-400 uppercase">
                 <tr>
                   <th className="py-3 px-4 font-semibold">Sample Name</th>

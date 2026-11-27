@@ -11,7 +11,7 @@ import {
   ShieldCheck
 } from 'lucide-react';
 
-export default function Sidebar({ activeTab, setActiveTab, collapsed, setCollapsed, health }) {
+export default function Sidebar({ activeTab, setActiveTab, collapsed, setCollapsed, mobileOpen = false, onCloseMobile, health }) {
   const navItems = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     { id: 'static', label: 'Static Analysis', icon: Binary },
@@ -34,11 +34,20 @@ export default function Sidebar({ activeTab, setActiveTab, collapsed, setCollaps
   ];
 
   return (
-    <aside 
-      className={`fixed top-0 left-0 bottom-0 z-30 flex flex-col bg-[#0b101b] border-r border-slate-800/80 transition-all duration-300 ${
-        collapsed ? 'w-20' : 'w-64'
-      }`}
-    >
+    <>
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 z-20 bg-black/60 backdrop-blur-xs md:hidden"
+          onClick={onCloseMobile}
+          aria-hidden="true"
+        />
+      )}
+      <aside 
+        aria-label="Primary Navigation"
+        className={`fixed top-0 left-0 bottom-0 z-30 flex flex-col bg-[#0b101b] border-r border-slate-800/80 transition-all duration-300 ${
+          collapsed ? 'md:w-20' : 'md:w-64'
+        } w-64 ${mobileOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}`}
+      >
       {/* Platform Branding */}
       <div className="h-16 px-4 flex items-center justify-between border-b border-slate-800/60 bg-[#0e1422]">
         <div className="flex items-center space-x-3 overflow-hidden">
@@ -75,7 +84,8 @@ export default function Sidebar({ activeTab, setActiveTab, collapsed, setCollaps
             <button
               key={item.id}
               onClick={() => setActiveTab(item.id)}
-              className={`w-full group flex items-center px-3 py-2.5 rounded-lg text-xs font-medium transition-all duration-150 ${
+              aria-current={isActive ? 'page' : undefined}
+              className={`w-full group flex items-center px-3 py-2.5 rounded-lg text-xs font-medium transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 ${
                 isActive
                   ? 'bg-gradient-to-r from-cyan-950/80 to-blue-950/40 text-cyan-300 border border-cyan-800/60 shadow-sm shadow-cyan-950'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-850/40 border border-transparent'
@@ -133,5 +143,6 @@ export default function Sidebar({ activeTab, setActiveTab, collapsed, setCollaps
         )}
       </div>
     </aside>
+    </>
   );
 }

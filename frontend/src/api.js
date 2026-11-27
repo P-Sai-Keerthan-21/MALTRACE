@@ -111,6 +111,21 @@ export async function fetchAnalysisById(id) {
   return res.json();
 }
 
+export async function fetchInvestigationStrings(id, params = {}) {
+  const query = new URLSearchParams();
+  if (params.limit !== undefined) query.append('limit', params.limit);
+  if (params.offset !== undefined) query.append('offset', params.offset);
+  if (params.search) query.append('search', params.search);
+  if (params.encoding && params.encoding !== 'all') query.append('encoding', params.encoding);
+
+  const res = await apiFetch(`${API_BASE}/analyses/${id}/strings?${query.toString()}`);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Failed to load strings: ${res.statusText}`);
+  }
+  return res.json();
+}
+
 export async function deleteAnalysisById(id) {
   const res = await apiFetch(`${API_BASE}/analyses/${id}`, {
     method: 'DELETE',

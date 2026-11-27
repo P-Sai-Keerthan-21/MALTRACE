@@ -10,7 +10,8 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { VerdictBadge, FileTypeBadge } from '../components/Badge';
-import { formatBytes, formatDate, truncateHash, copyToClipboard, getExportUrl } from '../utils';
+import { formatBytes, formatDate, truncateHash, copyToClipboard } from '../utils';
+import { downloadExportReport } from '../api';
 
 export default function HistoryView({ 
   investigations, 
@@ -24,8 +25,10 @@ export default function HistoryView({
   onRefresh, 
   onSelectInvestigation, 
   onDeleteInvestigation, 
-  isLoading 
+  isLoading,
+  user
 }) {
+  const isAdmin = user?.role === 'admin';
   const [copiedId, setCopiedId] = useState(null);
   const [itemToDelete, setItemToDelete] = useState(null);
 
@@ -199,19 +202,27 @@ export default function HistoryView({
                         View Report
                       </button>
 
-                      <a
-                        href={getExportUrl(item.id)}
-                        download={`analysis_${item.filename}.json`}
-                        className="p-1 rounded text-slate-400 hover:text-slate-200 hover:bg-slate-800"
+                      <button
+                        type="button"
+                        onClick={() => downloadExportReport(item.id, item.filename)}
+                        className="p-1 rounded text-slate-400 hover:text-slate-200 hover:bg-slate-800 cursor-pointer"
                         title="Download JSON Report"
+                        aria-label={`Download JSON report for ${item.filename}`}
                       >
                         <Download className="w-3.5 h-3.5" />
-                      </a>
+                      </button>
 
                       <button
-                        onClick={() => setItemToDelete(item)}
-                        className="p-1 rounded text-slate-500 hover:text-rose-400 hover:bg-rose-950/20"
-                        title="Delete Record"
+                        type="button"
+                        onClick={() => isAdmin && setItemToDelete(item)}
+                        disabled={!isAdmin}
+                        className={`p-1 rounded ${
+                          isAdmin
+                            ? 'text-slate-500 hover:text-rose-400 hover:bg-rose-950/20 cursor-pointer'
+                            : 'text-slate-700 cursor-not-allowed opacity-50'
+                        }`}
+                        title={isAdmin ? 'Delete Record' : 'Administrator role required to delete records'}
+                        aria-label={`Delete ${item.filename}`}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>

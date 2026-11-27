@@ -83,21 +83,15 @@ A comprehensive static security audit, dependency review, code quality analysis,
 
 ### PERF-03: In-Memory JSON Deserialization of Large Reports
 * **Severity**: **MEDIUM**
-* **Status**: **POTENTIAL RISK**
-* **Affected File**: `backend/database.py`
-* **Code Location**: Lines 130–135 (`get_investigation_by_id`)
-* **Why it is a problem**: `report_json` stores the complete static analysis output, including up to 1,000 extracted strings. Deserializing large JSON reports for multiple concurrent history requests increases memory overhead.
-* **Recommended Solution**: Store strings in a normalized child table `investigation_strings` and query them on-demand via pagination rather than loading all strings in the initial report query.
+* **Status**: **RESOLVED (Phase 2)**
+* **Resolution**: Added normalized `investigation_strings` table with `ON DELETE CASCADE` and indexes in `backend/database.py`, updated `save_investigation()` to offload string arrays from `report_json` (while preserving `hydrate_report_strings()` for full JSON exports), and exposed `GET /api/analyses/{id}/strings` with pagination, search, encoding filtering, and legacy `report_json` fallback.
 
 ---
 
 ### PERF-04: Large Array Rendering in Strings Explorer
 * **Severity**: **LOW**
-* **Status**: **CONFIRMED**
-* **Affected File**: `frontend/src/components/AnalysisReport.jsx`
-* **Code Location**: Lines 452–495
-* **Why it is a problem**: Rendering up to 500 table rows directly in the DOM without virtual scrolling can produce minor rendering lag on lower-spec analyst workstations.
-* **Recommended Solution**: Integrate `@tanstack/react-virtual` or `react-window` for virtualized DOM rendering of extracted strings.
+* **Status**: **RESOLVED (Phase 2)**
+* **Resolution**: Updated `frontend/src/components/AnalysisReport.jsx` and `frontend/src/api.js` to query `/api/analyses/{id}/strings` with debounced search, encoding filter, and 100-row paginated rendering.
 
 ---
 

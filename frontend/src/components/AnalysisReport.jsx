@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   FileText, 
   Hash, 
@@ -14,18 +14,70 @@ import {
   Info, 
   ShieldCheck, 
   Clock, 
-  ExternalLink
+  ExternalLink,
+  ChevronLeft,
+  ChevronRight,
+  Loader2
 } from 'lucide-react';
 import { VerdictBadge, SeverityBadge, FileTypeBadge } from './Badge';
 import { formatBytes, formatDate, copyToClipboard } from '../utils';
-import { downloadExportReport } from '../api';
+import { downloadExportReport, fetchInvestigationStrings } from '../api';
 
 export default function AnalysisReport({ report, onNewAnalysis }) {
   const [activeTab, setActiveTab] = useState('summary');
   const [copiedKey, setCopiedKey] = useState(null);
   const [stringsSearch, setStringsSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [stringsEncoding, setStringsEncoding] = useState('all');
+  const [stringsPage, setStringsPage] = useState(0);
+  const STRINGS_PAGE_SIZE = 100;
+  const [serverStrings, setServerStrings] = useState([]);
+  const [serverStringsTotal, setServerStringsTotal] = useState(0);
+  const [stringsLoading, setStringsLoading] = useState(false);
+  const [stringsError, setStringsError] = useState('');
   const [jsonCopied, setJsonCopied] = useState(false);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(stringsSearch);
+      setStringsPage(0);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [stringsSearch]);
+
+  useEffect(() => {
+    setStringsPage(0);
+  }, [stringsEncoding, report?.analysis_id]);
+
+  useEffect(() => {
+    if (!report || activeTab !== 'strings' || !report.analysis_id) return;
+    let cancelled = false;
+    setStringsLoading(true);
+    setStringsError('');
+    fetchInvestigationStrings(report.analysis_id, {
+      limit: STRINGS_PAGE_SIZE,
+      offset: stringsPage * STRINGS_PAGE_SIZE,
+      search: debouncedSearch,
+      encoding: stringsEncoding,
+    })
+      .then((res) => {
+        if (!cancelled) {
+          setServerStrings(res.items || []);
+          setServerStringsTotal(res.total || 0);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setStringsError(err.message || 'Failed to load extracted strings.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setStringsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, report?.analysis_id, stringsPage, debouncedSearch, stringsEncoding]);
 
   if (!report) return null;
 
@@ -56,20 +108,27 @@ export default function AnalysisReport({ report, onNewAnalysis }) {
     }
   };
 
-  // Filter extracted strings
+  // Fallback local strings when analysis_id is unavailable
   const asciiStrings = strings.ascii || [];
   const utf16Strings = strings.utf16le || [];
-  let combinedStrings = [];
-  if (stringsEncoding === 'all' || stringsEncoding === 'ascii') {
-    combinedStrings.push(...asciiStrings.map(s => ({ ...s, encoding: 'ASCII' })));
+  let localCombined = [];
+  if (!report.analysis_id) {
+    if (stringsEncoding === 'all' || stringsEncoding === 'ascii') {
+      localCombined.push(...asciiStrings.map(s => ({ ...s, encoding: 'ASCII' })));
+    }
+    if (stringsEncoding === 'all' || stringsEncoding === 'utf16') {
+      localCombined.push(...utf16Strings.map(s => ({ ...s, encoding: 'UTF-16LE' })));
+    }
+    if (debouncedSearch) {
+      const needle = debouncedSearch.toLowerCase();
+      localCombined = localCombined.filter(s => (s.value || '').toLowerCase().includes(needle));
+    }
   }
-  if (stringsEncoding === 'all' || stringsEncoding === 'utf16') {
-    combinedStrings.push(...utf16Strings.map(s => ({ ...s, encoding: 'UTF-16LE' })));
-  }
-
-  const filteredStrings = combinedStrings.filter(s => 
-    !stringsSearch || s.value.toLowerCase().includes(stringsSearch.toLowerCase())
-  );
+  const displayedStrings = report.analysis_id
+    ? serverStrings
+    : localCombined.slice(stringsPage * STRINGS_PAGE_SIZE, (stringsPage + 1) * STRINGS_PAGE_SIZE);
+  const totalFilteredStrings = report.analysis_id ? serverStringsTotal : localCombined.length;
+  const totalPages = Math.max(1, Math.ceil(totalFilteredStrings / STRINGS_PAGE_SIZE));
 
   const iocs = strings.iocs || {};
   const totalIocs = Object.values(iocs).reduce((acc, arr) => acc + (Array.isArray(arr) ? arr.length : 0), 0);
@@ -556,7 +615,9 @@ export default function AnalysisReport({ report, onNewAnalysis }) {
               <div>
                 <h3 className="text-sm font-semibold text-white">Printable Strings Explorer</h3>
                 <p className="text-xs text-slate-400 font-mono">
-                  Showing {filteredStrings.length} of {strings.counts?.total || 0} strings
+                  {strings.counts?.total > (strings.returned_limit || totalFilteredStrings)
+                    ? `Extracted: ${strings.counts.total} | Retained for detailed inspection: ${strings.returned_limit || totalFilteredStrings} (${totalFilteredStrings} matching)`
+                    : `${totalFilteredStrings} matching strings (Extracted: ${strings.counts?.total ?? totalFilteredStrings})`}
                 </p>
               </div>
 
@@ -585,9 +646,18 @@ export default function AnalysisReport({ report, onNewAnalysis }) {
               </div>
             </div>
 
-            {/* Strings Table */}
+            {/* Strings Table (Paginated, max 100 DOM rows/page) */}
             <div className="max-h-96 overflow-y-auto rounded-lg border border-slate-800 bg-[#090d16]">
-              {filteredStrings.length > 0 ? (
+              {stringsLoading ? (
+                <div className="p-8 flex items-center justify-center space-x-2 text-xs font-mono text-cyan-400">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Loading paginated strings...</span>
+                </div>
+              ) : stringsError ? (
+                <div className="p-6 text-center text-xs text-rose-400 font-mono">
+                  {stringsError}
+                </div>
+              ) : displayedStrings.length > 0 ? (
                 <table className="w-full text-left font-mono text-xs">
                   <thead className="bg-slate-900/80 sticky top-0 border-b border-slate-800 text-[11px] text-slate-400 uppercase">
                     <tr>
@@ -598,10 +668,10 @@ export default function AnalysisReport({ report, onNewAnalysis }) {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/60">
-                    {filteredStrings.slice(0, 500).map((str, idx) => (
-                      <tr key={idx} className="hover:bg-slate-900/40 transition-colors">
+                    {displayedStrings.map((str, idx) => (
+                      <tr key={`${stringsPage}_${idx}`} className="hover:bg-slate-900/40 transition-colors">
                         <td className="py-1.5 px-3 text-cyan-400/80 select-all">
-                          0x{str.offset?.toString(16).toUpperCase() || '00'}
+                          0x{str.offset !== null && str.offset !== undefined ? str.offset.toString(16).toUpperCase() : '00'}
                         </td>
                         <td className="py-1.5 px-3 text-slate-500">
                           {str.encoding || 'ASCII'}
@@ -611,11 +681,12 @@ export default function AnalysisReport({ report, onNewAnalysis }) {
                         </td>
                         <td className="py-1.5 px-3 text-center">
                           <button
-                            onClick={() => handleCopy(str.value, `str_${idx}`)}
+                            onClick={() => handleCopy(str.value, `str_${stringsPage}_${idx}`)}
                             className="text-slate-500 hover:text-slate-300"
                             title="Copy string"
+                            aria-label="Copy string"
                           >
-                            {copiedKey === `str_${idx}` ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                            {copiedKey === `str_${stringsPage}_${idx}` ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                           </button>
                         </td>
                       </tr>
@@ -624,13 +695,36 @@ export default function AnalysisReport({ report, onNewAnalysis }) {
                 </table>
               ) : (
                 <div className="p-8 text-center text-xs text-slate-500">
-                  No strings found matching filter "{stringsSearch}".
+                  {stringsSearch ? `No strings found matching filter "${stringsSearch}".` : 'No printable strings extracted.'}
                 </div>
               )}
             </div>
-            {filteredStrings.length > 500 && (
-              <div className="text-[11px] font-mono text-slate-500 text-right">
-                Showing first 500 results of {filteredStrings.length} matching strings.
+            {totalFilteredStrings > 0 && (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] font-mono text-slate-400 pt-1">
+                <span>
+                  Showing {stringsPage * STRINGS_PAGE_SIZE + 1}–{Math.min((stringsPage + 1) * STRINGS_PAGE_SIZE, totalFilteredStrings)} of {totalFilteredStrings}
+                </span>
+                <div className="flex items-center space-x-2">
+                  <button
+                    type="button"
+                    onClick={() => setStringsPage((p) => Math.max(0, p - 1))}
+                    disabled={stringsPage === 0 || stringsLoading}
+                    className="inline-flex items-center space-x-1 px-2.5 py-1 rounded bg-slate-900 border border-slate-700 hover:border-slate-500 disabled:opacity-40 cursor-pointer"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                    <span>Prev</span>
+                  </button>
+                  <span>Page {stringsPage + 1} / {totalPages}</span>
+                  <button
+                    type="button"
+                    onClick={() => setStringsPage((p) => Math.min(totalPages - 1, p + 1))}
+                    disabled={stringsPage + 1 >= totalPages || stringsLoading}
+                    className="inline-flex items-center space-x-1 px-2.5 py-1 rounded bg-slate-900 border border-slate-700 hover:border-slate-500 disabled:opacity-40 cursor-pointer"
+                  >
+                    <span>Next</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             )}
           </div>

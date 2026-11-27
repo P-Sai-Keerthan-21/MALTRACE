@@ -27,6 +27,7 @@ export default function App() {
   const [user, setUser] = useState(() => (getAuthToken() ? getStoredUser() : null));
   const [activeTab, setActiveTab] = useState('overview');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
   // Data states
   const [health, setHealth] = useState(null);
@@ -188,15 +189,20 @@ export default function App() {
       {/* Sidebar */}
       <Sidebar
         activeTab={activeTab}
-        setActiveTab={setActiveTab}
+        setActiveTab={(tab) => {
+          setActiveTab(tab);
+          setMobileSidebarOpen(false);
+        }}
         collapsed={sidebarCollapsed}
         setCollapsed={setSidebarCollapsed}
+        mobileOpen={mobileSidebarOpen}
+        onCloseMobile={() => setMobileSidebarOpen(false)}
         health={health}
       />
 
       {/* Main Content Area */}
       <div
-        className={`flex-1 flex flex-col transition-all duration-300 ${sidebarCollapsed ? 'pl-20' : 'pl-64'
+        className={`flex-1 flex flex-col transition-all duration-300 pl-0 ${sidebarCollapsed ? 'md:pl-20' : 'md:pl-64'
           }`}
       >
         {/* Persistent Top Header */}
@@ -205,6 +211,7 @@ export default function App() {
           onNewAnalysis={handleNewAnalysis}
           user={user}
           onLogout={handleLogout}
+          onOpenMobileMenu={() => setMobileSidebarOpen(true)}
           onRefresh={() => {
             loadInitialData();
             loadInvestigations();
@@ -254,6 +261,7 @@ export default function App() {
               onSelectInvestigation={handleSelectInvestigation}
               onDeleteInvestigation={handleDeleteInvestigation}
               isLoading={isLoadingHistory}
+              user={user}
             />
           )}
 

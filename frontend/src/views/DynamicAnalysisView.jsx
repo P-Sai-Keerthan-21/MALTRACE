@@ -7,7 +7,8 @@ import {
   FileTerminal, 
   Network, 
   ArrowRight,
-  Server
+  Server,
+  Lock
 } from 'lucide-react';
 
 export default function DynamicAnalysisView() {

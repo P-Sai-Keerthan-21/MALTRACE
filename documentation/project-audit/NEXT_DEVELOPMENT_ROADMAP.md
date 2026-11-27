@@ -55,35 +55,31 @@ gantt
 
 ---
 
-## Phase 2: Complete Existing Modules
+## Phase 2: Frontend UI/UX Modernization & Report Performance
 
-### Task 2.1: Native STIX 2.1 Backend Generation
-* **Task ID**: `TASK-MODULE-01`
+### Task 2.1: Normalized Strings Database Storage & Server-Side Pagination (`PERF-03`)
+* **Task ID**: `TASK-MODULE-02A`
 * **Priority**: **HIGH**
-* **Dependencies**: `TASK-HARDEN-01`
-* **Description**: Implement a Python serialization module using `stix2` that transforms extracted hashes, domains, IPv4 addresses, and suspicious APIs into valid OASIS STIX 2.1 Indicator and Malware objects.
-* **Expected Outcome**: New API endpoint `GET /api/analyses/{id}/stix` returns a valid STIX 2.1 JSON bundle.
-* **Acceptance Criteria**: Generated STIX JSON passes official OASIS STIX 2.1 validator (`stix2_validator`).
-
-### Task 2.2: Normalized Strings Database Storage & Virtualized UI Table
-* **Task ID**: `TASK-MODULE-02`
-* **Priority**: **MEDIUM**
 * **Dependencies**: None
-* **Description**: Move large string lists out of `report_json` into a separate SQLite table `investigation_strings (id, investigation_id, offset, encoding, value)` and integrate `@tanstack/react-virtual` in `AnalysisReport.jsx`.
-* **Expected Outcome**: Rapid initial report rendering and infinite-scroll performance over 10,000+ extracted strings.
-* **Acceptance Criteria**: 10,000 strings scroll smoothly at 60 FPS without DOM node inflation.
+* **Description**: Normalize large extracted string lists out of `report_json` into a dedicated SQLite table `investigation_strings (id, investigation_id, offset, encoding, value)` with `ON DELETE CASCADE` and indexes. Expose `GET /api/analyses/{id}/strings` with server-side pagination, search, and encoding filtering, preserving backward compatibility for legacy `investigations` rows.
+* **Expected Outcome**: Fast initial report loading and low memory overhead for large binaries.
+* **Acceptance Criteria**: Existing investigations remain readable; new analyses store strings in `investigation_strings`; `GET /api/analyses/{id}/strings` supports `limit`, `offset`, `search`, and `encoding` with RBAC protection.
+
+### Task 2.2: Virtualized / Paginated Strings Explorer & UI/UX Modernization (`PERF-04`)
+* **Task ID**: `TASK-MODULE-02B`
+* **Priority**: **MEDIUM**
+* **Dependencies**: `TASK-MODULE-02A`
+* **Description**: Modernize the dark SOC dashboard across Overview, Sidebar/Header, Static Analysis, Analysis Reports (with virtualized/paginated Strings Explorer), History, Settings/Auth experience, and Threat Intel / Dynamic Analysis preparation views, using real backend data only and preserving React + Vite + Tailwind architecture.
+* **Expected Outcome**: Smooth rendering over large string tables, responsive and accessible SOC UX, and zero fabricated metrics.
+* **Acceptance Criteria**: Frontend builds cleanly (`npm run build`), all views consume real API data, and large string lists render without DOM bloat.
 
 ---
 
 ## Phase 3: Implement Missing Core Features
 
-### Task 3.1: JWT Authentication & Role-Based Access Control (RBAC)
+### Task 3.1: JWT Authentication & Role-Based Access Control (RBAC) — **COMPLETED IN PHASE 1 / 1.1**
 * **Task ID**: `TASK-CORE-01`
-* **Priority**: **HIGH**
-* **Dependencies**: None
-* **Description**: Create user accounts, password hashing (Argon2id), and JWT bearer authentication middleware in FastAPI. Protect all analysis and deletion endpoints.
-* **Expected Outcome**: Only authenticated analysts can upload samples, view findings, and delete investigations.
-* **Acceptance Criteria**: Unauthenticated requests to `/api/analyze` or `/api/analyses` receive HTTP 401 Unauthorized; valid JWT tokens are accepted.
+* **Status**: **COMPLETED** (Implemented early in Phase 1 & hardened in Phase 1.1).
 
 ### Task 3.2: Celery + Redis Background Task Worker Integration
 * **Task ID**: `TASK-CORE-02`
@@ -116,6 +112,14 @@ gantt
 ---
 
 ## Phase 5: Threat Intelligence Enhancement
+
+### Task 5.0: Native STIX 2.1 Backend Generation & Export (Moved from Phase 2)
+* **Task ID**: `TASK-MODULE-01`
+* **Priority**: **HIGH**
+* **Dependencies**: `TASK-HARDEN-01`
+* **Description**: Implement `backend/stix_exporter.py` using `stix2` to transform extracted hashes, domains, IPv4 addresses, and suspicious APIs into valid OASIS STIX 2.1 Indicator, Malware, File, and Relationship objects, and expose `GET /api/analyses/{id}/stix` with UI export.
+* **Expected Outcome**: New API endpoint `GET /api/analyses/{id}/stix` returns a valid STIX 2.1 JSON bundle.
+* **Acceptance Criteria**: Generated STIX JSON passes official OASIS STIX 2.1 validator.
 
 ### Task 5.1: MITRE ATT&CK Automated Mapping Engine
 * **Task ID**: `TASK-INTEL-01`
