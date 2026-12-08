@@ -1,0 +1,455 @@
+# MALTRACE Integration Architecture (Phase 2)
+
+**Date:** 2026-12-08  
+**Status:** Design for review. Nothing described here is implemented yet.  
+**Builds on:** [INTEGRATION_AUDIT.md](INTEGRATION_AUDIT.md), approved with its recommendations (no CAPE server assumed, host-monitoring features dropped, `pytsk3` disk module only, 1 GB disk image limit, `dpkt` and `pytsk3` may be installed in Phase 3).
+
+---
+
+## 1. Goals and non-goals
+
+**Goals:** one frontend, one API server, one database, one authentication system, one evidence store, one job workflow and one reporting path for static, dynamic, network and disk analysis. The existing static analysis API keeps working unchanged for current clients.
+
+**Non-goals:** a frontend redesign, a second server or database, an external message queue, building a sandbox, E01/VMDK support, STIX/TAXII exchange, multi-tenant access control.
+
+---
+
+## 2. Approaches considered
+
+### How long-running analysis runs
+
+| Option | Trade-off |
+| :--- | :--- |
+| A. Threadpool inside the request (as static does today) | Least code. A disk run (up to 30 minutes) cannot live in a request, a hung parser cannot be stopped, and a native crash in `pytsk3` takes the API down. |
+| **B. Job table in SQLite, dispatcher inside the server, one child process per network or disk job** (chosen) | No new service or dependency. Hard timeouts, memory limits and crash isolation. Suits one server. |
+| C. Celery or RQ with Redis | Scales across machines, but adds two dependencies and a service for a single-host platform. |
+
+### Where the contributed code goes
+
+| Option | Trade-off |
+| :--- | :--- |
+| A. Mount the contributed FastAPI app inside the platform | Keeps its second database, no authentication and clashing package names. |
+| **B. Port the useful logic behind one analyzer interface** (chosen) | More rewriting, one set of conventions. |
+| C. Rewrite all three modules | Discards working, tested disk code. |
+
+### How new results are stored
+
+| Option | Trade-off |
+| :--- | :--- |
+| A. One results table per module (`static_results`, `dynamic_results`, ...) | Matches the suggested list, but `investigations` already is the static table and the other three would share the same columns. |
+| **B. Keep `investigations` for static; one `analysis_results` table for the other modules** (chosen) | Existing data and queries stay as they are; shared code for listing and reporting. |
+
+---
+
+## 3. Overview
+
+```mermaid
+flowchart TB
+    UI["React SOC dashboard"] -->|"/api, Bearer JWT"| API["FastAPI app: routers, auth, rate limits"]
+    API --> EV["Evidence management"]
+    API --> ORCH["Orchestration: jobs and dispatcher"]
+    API --> TI["Threat intelligence"]
+    API --> REP["Reporting"]
+    ORCH -->|"in process"| ST["Static engine (existing)"]
+    ORCH -->|"child process"| NET["Network analyzer"]
+    ORCH -->|"child process"| DISK["Disk analyzer (pytsk3)"]
+    ORCH -->|"HTTPS"| DYN["Dynamic adapter"]
+    DYN --> CAPE["External CAPEv2 sandbox"]
+    EV --> FS[("data/: evidence files")]
+    EV --> DB[("SQLite: investigations.db")]
+    ORCH --> DB
+    TI --> DB
+    REP --> DB
+```
+
+The platform never executes a sample. Execution happens only inside the external sandbox.
+
+---
+
+## 4. Module boundaries
+
+| Module | Owns | Location | Must not |
+| :--- | :--- | :--- | :--- |
+| Static | File analysis, YARA, strings | `static_analysis_engine/analyzer/` (existing) | Touch the database or HTTP |
+| Disk forensics | Image validation, partitions, file walk, extraction | `static_analysis_engine/analyzer/disk/` (contributed) | Keep extracted files unless configured |
+| Network | Capture parsing, traffic findings | `backend/analyzers/network/` | Read whole captures into memory or keep credentials |
+| Dynamic | CAPE submission, polling, report normalisation | `backend/analyzers/dynamic/` | Execute anything locally |
+| Evidence management | Upload, hashing, storage, purge | `backend/evidence.py` | Build paths from user input |
+| Orchestration | Job lifecycle, dispatcher, worker processes | `backend/jobs.py`, `backend/worker.py` | Contain analysis logic |
+| Threat intelligence | IOC consolidation, ATT&CK mapping, assessment | `backend/intel/` | Claim a technique without evidence |
+| Reporting | Report snapshots, JSON and HTML output | `backend/reporting.py` | Recompute analysis |
+
+New HTTP routes live in `backend/routers/` (`cases`, `evidence`, `jobs`, `intel`, `reports`, `audit`) and are registered in `backend/app.py` **before** the SPA catch-all route. New tables are accessed through `backend/store.py` using the existing `db_session()`. Platform code imports the engine only as `static_analysis_engine.analyzer`.
+
+Dependencies point one way: routers → services (evidence, jobs, intel, reporting) → analyzers. Analyzers never import `backend.config` or the database; they receive paths and options and return data.
+
+---
+
+## 5. Shared data structures
+
+### Analyzer interface
+
+```python
+class Analyzer(Protocol):
+    name: str                                              # static | network | disk | dynamic
+    def availability(self) -> tuple[bool, str]: ...        # e.g. (False, "pytsk3 is not installed")
+    def accepts(self, evidence) -> tuple[bool, str]: ...   # checks content and size
+    def run(self, path, declared_name, options) -> dict: ...  # returns a ModuleResult
+```
+
+### ModuleResult
+
+```json
+{
+  "schema_version": "1.0",
+  "module": "network",
+  "status": "success | partial | error",
+  "verdict": "not_assessed | no_detections | informational | suspicious | likely_malicious",
+  "highest_severity": "info | low | medium | high | critical | null",
+  "findings":    [{"key": "net.nxdomain_burst", "severity": "medium", "title": "...", "detail": "...", "context": {}}],
+  "indicators":  [{"type": "domain", "value": "example.test", "severity": "info", "context": "DNS query"}],
+  "yara_matches":[{"rule": "...", "severity": "high", "category": "...", "target": "..."}],
+  "details": {},
+  "warnings": [], "errors": []
+}
+```
+
+The verdict and severity words are the static engine's, so existing badges and filters work for every module. `findings.key` is stable, which lets ATT&CK mapping and tests refer to it. The static module keeps its current report format; an adapter derives a `ModuleResult` from it for correlation.
+
+### Indicator types
+
+`url`, `ipv4`, `ipv6`, `domain`, `email`, `windows_path`, `unix_path`, `registry_key`, `sha256`. Engine keys (`urls`, `domains`, ...) map to these. Domains are lower-cased and stripped of a trailing dot; duplicates are merged on `(type, value)`.
+
+---
+
+## 6. Evidence management
+
+**Storage:** new uploads are stored once, by content, at `data/evidence/<first two hex>/<sha256>.quarantine`, read-only. No part of the path comes from the user.
+
+**Records:** `evidence_files` has one row per unique SHA-256. `evidence_submissions` has one row per upload (who, when, original name, kind, case), which gives a custody history without duplicating files or evidence records.
+
+**Existing behaviour:** `POST /api/analyze` keeps writing its own copy to `data/quarantine_uploads/` with the current deletion and cleanup rules. It additionally records the evidence and submission. If another module later needs that content, the evidence service uses a matching quarantine copy after re-checking its hash.
+
+**Removal:** evidence files are removed only by an explicit administrator purge, which keeps hashes, results and history. There is no new automatic deletion. A purge is refused while a job for that evidence is queued or running. If `QUARANTINE_RETAIN_SAMPLES` is false, evidence files are removed once their jobs finish.
+
+**Upload handling:** stream to `data/work/incoming/`, hash while writing, enforce the limit for the kind, then rename into place. For `/api/evidence`, a small middleware also stops reading the request once it passes the largest limit, because the web framework otherwise spools the whole body to disk first. A large image needs about twice its size in free disk space during upload.
+
+| Kind | Detected by | Limit (configurable) | Analysis on upload | On request |
+| :--- | :--- | :--- | :--- | :--- |
+| `file` | anything else | 100 MB (existing) | static | dynamic |
+| `pcap` | capture magic bytes | 200 MB | network | |
+| `disk_image` | `.dd`, `.img`, `.raw` | 1 GB | disk | |
+
+The uploader may override the detected kind (for example, a firmware `.img` to be treated as a file); the analyzer still validates the content.
+
+---
+
+## 7. Orchestration
+
+### Job lifecycle
+
+One job is one module run on one submission.
+
+```mermaid
+stateDiagram-v2
+    [*] --> queued
+    queued --> running
+    running --> success
+    running --> partial : finished with errors
+    running --> failed : error, timeout or restart
+    success --> [*]
+    partial --> [*]
+    failed --> [*]
+```
+
+A `stage` field adds detail while running (for example `submitting`, `sandbox_running`, `parsing`).
+
+- The dispatcher starts with the application (FastAPI lifespan) with `JOB_WORKERS` threads (default 2) and one sandbox poller.
+- A job is claimed with a single `UPDATE ... WHERE status='queued' ... RETURNING`, so two workers cannot take the same job (the installed SQLite 3.49 supports this).
+- Results, indicators, YARA matches and mappings are written by the server in **one transaction**, so a job is never half-recorded.
+- On startup, interrupted local jobs become `failed`. Sandbox jobs that already have a task ID resume polling. A job interrupted during submission is failed, not resubmitted, to avoid running a sample twice.
+
+### Worker processes (network and disk)
+
+The server starts `python -m backend.worker` with the module, input path, a private work directory and options. The child writes `result.json`; it has no database access.
+
+| Control | How |
+| :--- | :--- |
+| Time limit | Parent kills the child: network 300 s, disk 1800 s |
+| Memory limit | `WORKER_MEMORY_LIMIT_MB` (default 1024): Windows Job Object, `RLIMIT_AS` on Linux. The Windows mechanism was checked on this machine; Linux was not. |
+| Secrets | Child gets a minimal environment, without the JWT or sandbox keys |
+| Output | Result size capped; stderr logged on the server only |
+| Cleanup | Work directory removed after the job and swept at startup |
+
+To verify in implementation: that killing the virtual-environment launcher on Windows also ends the underlying interpreter.
+
+Static jobs run in a dispatcher thread, as static analysis does today, with the engine's own limits. Both memory and time limits above apply to child processes only.
+
+### End-to-end workflow
+
+1. Upload with an optional case. A case is created from the file name if none is given.
+2. Validate, hash, store, record the submission.
+3. Queue the automatic module for the kind. Dynamic is queued only when requested with an explicit confirmation.
+4. Modules run; each result is normalised.
+5. Indicators, YARA matches and ATT&CK mappings are consolidated.
+6. The case assessment is computed from the stored results.
+7. The analyst generates a report.
+
+`POST /api/analyze` and `/api/analyze-sample/{name}` stay synchronous with the same responses. Each records a finished static job without a case, so legacy and new uploads appear together in IOC and history views.
+
+---
+
+## 8. Module designs
+
+### 8.1 Static (existing, one fix)
+
+`run_static_analysis` gains `manage_file` (default `True`, today's behaviour). Jobs pass `False` so it cannot delete shared evidence.
+
+**Existing defect found during design:** uploads are analysed under their `<name>.quarantine` path, so the engine sees `.quarantine` as the extension and **never reports an extension mismatch for uploaded files**. Reproduced: an executable named `invoice.pdf` is flagged, but not once stored as `invoice.pdf.quarantine`. Proposed fix: `analyze_file(path, config, declared_name=None)` and pass the original name. New analyses can then report a mismatch they previously missed; stored results are not changed.
+
+### 8.2 Network
+
+- Reads captures as a stream: PCAP and PCAPNG; Ethernet, Linux cooked and raw IP; IPv4 and IPv6.
+- Collects connections, DNS queries and responses, and HTTP requests on any TCP port. Only `Host`, `User-Agent`, `Content-Type` and `Content-Length` are kept.
+- Limits: 500,000 packets, 100,000 tracked connections, plus the time and memory limits. Hitting a limit sets `partial` and says so.
+- Addresses, domains and URLs are indicators with severity `info`. Being external is not by itself suspicious.
+- Findings: unusual destination port (`low`), unusual-looking domain name (`low`), many failed lookups for different names from one host (`medium`), HTTP to a bare IP address (`low`).
+- Network heuristics alone never give a verdict above `suspicious`. A test will assert that `facebook.com`, `linkedin.com` and `wikipedia.org` produce no finding above `info`.
+- Limitations to state in results: no TCP reassembly, no TLS inspection.
+- Zeek and Suricata runners are **not ported**: neither tool is installed, so they cannot be tested.
+
+### 8.3 Disk forensics
+
+The contributed package is used with two small changes: the validator and pipeline accept a `declared_name` (stored evidence ends in `.quarantine`, which its extension check would reject).
+
+- Extraction goes into the job's work directory and is deleted after analysis (`DISK_KEEP_EXTRACTED=false`).
+- Host paths are removed from the result before it is stored.
+- Summary, partitions and suspicious files go in the result; the file listing (up to 20,000 entries) goes in `disk_entries` for paging.
+- The analyzer's own time budget is set below the parent's limit, so a long image returns partial results instead of being killed. The network analyzer does the same.
+- Without `pytsk3` the module reports itself unavailable.
+- RAW images only. Antivirus on the host may block extracted files; that appears as per-file errors and a `partial` status.
+
+### 8.4 Dynamic (CAPEv2 adapter)
+
+- Available only if `SANDBOX_ENABLED=true` and a URL is configured. Uses `httpx`.
+- Requires `confirm_execution: true` and writes an audit event.
+- Submits under the original sanitised file name, because the sandbox uses it to choose how to open the sample.
+- Always sends an explicit `route` (default `none`). If it is omitted and random routing is enabled on the CAPE host, CAPE picks an outbound route itself.
+- Reads `data.task_ids` (a list) and tracks every task.
+- Polls in the background; `reported` is success, the failure states fail the job, and `SANDBOX_MAX_WAIT_SECONDS` (default 1800) bounds the wait.
+- TLS verification is **on** by default; a private CA can be supplied. Turning it off is rejected in production mode.
+- Stores a normalised, size-capped report. The sandbox URL, token and raw errors never reach API clients. Callers cannot pass raw CAPE options or tags.
+- Proposed verdict: a malware family detection gives `likely_malicious`; a high-severity signature gives `suspicious`; only lower ones give `informational`; none gives `no_detections`. CAPE's own score is shown as reported.
+
+**Unverified:** with no CAPE server, status and report formats are tested only against mocked responses. The signature severity scale must be confirmed on a real instance. Network isolation of the guest depends on the CAPE host's configuration, which MALTRACE cannot check.
+
+---
+
+## 9. Threat intelligence
+
+**IOC consolidation:** `iocs` holds each unique indicator; `ioc_sightings` links it to the jobs that saw it, with context. This answers "which other evidence has this indicator?".
+
+**ATT&CK mapping:** a reviewed table in `backend/intel/attack_map.py` maps specific evidence (YARA rule name or finding key) to a technique. Each mapping records its basis:
+
+- `capability`: static signature, the file *could* do this
+- `observed`: seen in sandbox or traffic
+
+Examples: `PE_Process_Injection_APIs` → T1055, `PE_Keylogging_APIs` → T1056.001, `PE_UPX_Packed` → T1027.002, `Generic_PowerShell_Download_Cradle` → T1059.001. Unmapped evidence gets no technique. Every ID is checked against attack.mitre.org before it is added.
+
+**Assessment:** the case verdict is the highest verdict among its module results, shown with the findings that produced it and with coverage (which modules ran, failed or were not run). There is no combined numeric score, because the modules' signals are not comparable and a number would hide the reasons.
+
+---
+
+## 10. Reporting
+
+A report is a stored snapshot of a case at the moment of generation: case details, evidence and hashes, submissions, module coverage, assessment with reasons, findings, indicators, YARA matches, ATT&CK mappings, limitations, author and time.
+
+- **JSON** is the canonical form. **HTML** is rendered from it with all values escaped and indicators defanged (`hxxp`, `[.]`), for reading and printing.
+- Downloads are sent as attachments with `nosniff` and a sandboxing content security policy.
+- No new dependency. The existing `/api/analyses/{id}/export` is unchanged.
+
+---
+
+## 11. Data model outline
+
+The full schema, indexes, migrations and rollback are specified in `UNIFIED_DATABASE_SCHEMA.md` (next step).
+
+```mermaid
+erDiagram
+    cases ||--o{ evidence_submissions : contains
+    evidence_files ||--o{ evidence_submissions : "submitted as"
+    evidence_submissions ||--o{ analysis_jobs : analysed_by
+    analysis_jobs ||--o| investigations : "static result"
+    analysis_jobs ||--o| analysis_results : "other result"
+    analysis_jobs ||--o{ disk_entries : lists
+    analysis_jobs ||--o{ yara_matches : produces
+    analysis_jobs ||--o{ mitre_mappings : produces
+    analysis_jobs ||--o{ ioc_sightings : produces
+    iocs ||--o{ ioc_sightings : seen_in
+    investigations ||--o{ investigation_strings : has
+    cases ||--o{ reports : has
+    users ||--o{ audit_events : performs
+```
+
+Migrations are additive, versioned with `PRAGMA user_version`, preceded by a database backup, and tested on a copy of the real database. Existing `investigations` and `users` rows are kept; existing investigations are back-filled into evidence, submissions and jobs. `save_investigation` changes from `INSERT OR REPLACE` to an upsert so related rows are not cascade-deleted. Deleting an investigation through the existing route also removes its job and that job's derived matches, mappings and sightings.
+
+---
+
+## 12. API contracts
+
+### Unchanged
+
+All current routes keep their paths, roles and response shapes. `/api/health` and `/api/stats` only gain fields.
+
+### New
+
+| Method and path | Role | Purpose |
+| :--- | :--- | :--- |
+| `GET /api/modules` | analyst | Which modules are available, and why not |
+| `GET`, `POST /api/cases` | analyst | List, create |
+| `GET /api/cases/{id}` | analyst | Details, evidence, jobs, assessment |
+| `DELETE /api/cases/{id}` | admin | Remove the case and its reports; evidence and results remain |
+| `POST /api/evidence` | analyst, rate limited | Multipart `file`, optional `case_id`, `kind`; returns 202 |
+| `GET /api/evidence`, `/{id}` | analyst | Metadata and hashes (never file content) |
+| `DELETE /api/evidence/{id}` | admin | Purge the stored file |
+| `POST /api/jobs` | analyst, rate limited | Run a module on a submission |
+| `GET /api/jobs`, `/{id}` | analyst | Status |
+| `GET /api/jobs/{id}/result` | analyst | `ModuleResult` |
+| `GET /api/jobs/{id}/disk-entries` | analyst | Paged file listing |
+| `GET /api/iocs`, `/{id}` | analyst | Indicators and sightings |
+| `POST /api/cases/{id}/reports` | analyst | Generate |
+| `GET /api/reports`, `/{id}`, `/{id}/download?format=json\|html` | analyst | Read, download |
+| `GET /api/audit` | admin | Audit events |
+
+No route offers sample or extracted file download.
+
+### Conventions
+
+- Lists: `{"total", "items", "limit", "offset"}`, as `/api/analyses` does today.
+- Errors: `{"detail": "..."}` with 400 invalid, 401, 403, 404, 409 module unavailable or conflicting state, 413 too large, 429.
+- IDs are 32-character hex; times are UTC ISO-8601 with `Z`.
+
+### Examples
+
+`POST /api/evidence` → `202`
+
+```json
+{
+  "case_id": "9f0c...", "evidence_id": "1ab2...", "submission_id": "77de...",
+  "sha256": "e3b0...", "kind": "disk_image", "already_known": false,
+  "jobs": [{"id": "c41a...", "module": "disk", "status": "queued"}]
+}
+```
+
+`POST /api/jobs`
+
+```json
+{"submission_id": "77de...", "module": "dynamic", "confirm_execution": true}
+```
+
+`GET /api/jobs/{id}`
+
+```json
+{
+  "id": "c41a...", "module": "disk", "status": "running", "stage": "analyzing",
+  "requested_by": "analyst", "created_at": "2026-12-08T10:00:00Z",
+  "started_at": "2026-12-08T10:00:01Z", "finished_at": null, "error": null
+}
+```
+
+---
+
+## 13. Errors, logging and audit
+
+- Analyzers return errors in the result and do not raise for bad input. The existing global handler stays; no exception text or host path is returned.
+- All logging goes through the `ps02` logger with secret redaction; the engine's `static_analysis` logger is attached to it. Messages carry the job ID.
+- `audit_events` records: login success and failure, user creation, uploads, job requests, sandbox submissions, report generation and downloads, exports, deletions, purges and cleanups.
+
+---
+
+## 14. Security controls
+
+| Requirement | Control |
+| :--- | :--- |
+| File validation | Content checks per kind; non-RAW containers rejected; capture magic bytes |
+| Size limits | Per kind, enforced while streaming |
+| Path traversal | Content-addressed storage; generated names for extraction; existing quarantine reference check |
+| Evidence storage | Under `data/`, read-only, never served |
+| Authentication, authorisation | Every new route uses `require_analyst` or `require_admin` |
+| Audit logging | `audit_events` |
+| Input validation | Pydantic models, bounded pagination and string lengths |
+| Restricted execution | Parsers of captures and images run in limited child processes. This is resource containment, **not** a security sandbox: a child runs as the same OS user. |
+| Timeouts, resource limits | Section 7 |
+| Network isolation for execution | Only in CAPE, with an explicit route. Nothing runs on the MALTRACE host. |
+| Temporary file cleanup | Per job and at startup |
+| No internal details exposed | No sandbox URL, token, host path or raw error in responses |
+
+Also fixed: the rate limiter trusts `X-Forwarded-For` only when `TRUST_PROXY_HEADERS=true` (default false). `.gitignore` gains `data/evidence/`, `data/work/` and capture and image extensions before any code is copied in.
+
+---
+
+## 15. Frontend
+
+The tab-based layout, styling and existing views stay. Each new view loads its own data, so `App.jsx` only gains navigation entries.
+
+| Section | Change |
+| :--- | :--- |
+| Overview | Adds job counts per module and recent cases |
+| Static analysis | Unchanged |
+| Dynamic analysis | Replaces the placeholder: pick a submission, confirm, follow status; shows "sandbox not configured" when it is not |
+| Network analysis (new) | Upload a capture, view findings, connections, DNS, HTTP |
+| Disk forensics (new) | Upload an image, view partitions, suspicious files, paged listing |
+| IOC intelligence | Replaces the threat-intel placeholder and its sample STIX object with real indicators |
+| Reports (new) | Cases, their assessment, report generation and download |
+| History, Settings | Kept; limits and module status come from the server |
+
+Shared pieces: an evidence upload component (based on `FileDropzone`), a job polling hook, loading, empty and error states, and a paged table. Reuses `Badge` and `apiFetch`. The sidebar status follows `/api/health` instead of always showing "online".
+
+---
+
+## 16. Configuration and dependencies
+
+New settings (all in `backend/config.py` and `.env.example`): `MAX_PCAP_SIZE_BYTES`, `MAX_DISK_IMAGE_SIZE_BYTES`, `JOB_WORKERS`, `NETWORK_MAX_PACKETS`, `NETWORK_TIMEOUT_SECONDS`, `DISK_TIMEOUT_SECONDS`, `WORKER_MEMORY_LIMIT_MB`, `DISK_KEEP_EXTRACTED`, `SANDBOX_MAX_WAIT_SECONDS`, `SANDBOX_MAX_FILE_BYTES`, `SANDBOX_NETWORK_ROUTE`, `SANDBOX_VERIFY_TLS`, `SANDBOX_CA_BUNDLE`, `TRUST_PROXY_HEADERS`. Existing `SANDBOX_*` names are used; the contribution's `CAPE_*` names are not.
+
+New packages: `dpkt` and `pytsk3` only. A root `requirements.txt` will declare these and the platform packages that are currently undeclared.
+
+---
+
+## 17. Testing approach
+
+- Existing tests stay unmodified and run against temporary `DATABASE_PATH` and `UPLOADS_DIR`.
+- Synthetic captures and generated disk images; nothing malicious is committed.
+- CAPE through a mocked HTTP transport.
+- Migration tests on a copy of the current database, including rollback.
+- Concurrency: several jobs at once; timeout and crash of a worker; restart recovery.
+- Authorisation test over every route.
+
+---
+
+## 18. Delivery order
+
+The database comes before the backend modules that depend on it (as proposed in the audit). Each step ends with a review.
+
+| Step | Content |
+| :--- | :--- |
+| Phase 4a | `UNIFIED_DATABASE_SCHEMA.md` |
+| Phase 4b | Migrations and their tests |
+| Phase 3 | Evidence, jobs and audit; then network; disk; dynamic; threat intelligence and reporting |
+| Phase 5 | Frontend |
+| Phase 6 | End-to-end workflow verification |
+| Phases 7-9 | Security review, full testing, documentation |
+
+---
+
+## 19. Choices to check
+
+These were made in this design and were not part of the audit approval:
+
+1. Jobs in SQLite with child processes, no external queue.
+2. One `analysis_results` table instead of one table per module.
+3. Fix the extension-mismatch defect (section 8.1).
+4. Zeek and Suricata are not ported.
+5. No numeric risk score.
+6. Evidence is removed only by an administrator.
+7. Capture upload limit of 200 MB.
+8. Files extracted from disk images are deleted after analysis.
