@@ -9,6 +9,7 @@ from .. import audit, jobs, store
 from ..auth import require_admin, require_analyst
 from ..database import db_session
 from ..errors import NotFound
+from ..intel import assessment
 
 router = APIRouter(prefix="/api/cases", tags=["cases"])
 
@@ -48,7 +49,8 @@ def get_case(case_id: str, _user: dict = Depends(require_analyst)):
     case = _get(case_id)
     with db_session() as conn:
         submissions = store.list_submissions(conn, "case_id", case_id)
-    return {**case, "submissions": submissions, "jobs": jobs.list_jobs(case_id=case_id)[1]}
+    return {**case, "submissions": submissions, "jobs": jobs.list_jobs(case_id=case_id)[1],
+            "assessment": assessment.assess(case_id)}
 
 
 @router.delete("/{case_id}")

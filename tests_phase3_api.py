@@ -65,6 +65,8 @@ NEW_ROUTES = [
     ("delete", "/api/cases/x"), ("post", "/api/evidence"), ("get", "/api/evidence"), ("get", "/api/evidence/x"),
     ("delete", "/api/evidence/x"), ("post", "/api/jobs"), ("get", "/api/jobs"), ("get", "/api/jobs/x"),
     ("get", "/api/jobs/x/result"), ("get", "/api/jobs/x/disk-entries"), ("get", "/api/audit"),
+    ("get", "/api/iocs"), ("get", "/api/iocs/x"), ("post", "/api/cases/x/reports"), ("get", "/api/reports"),
+    ("get", "/api/reports/x"), ("get", "/api/reports/x/download"),
 ]
 ADMIN_ROUTES = [("delete", "/api/cases/x"), ("delete", "/api/evidence/x"), ("get", "/api/audit")]
 
@@ -82,11 +84,13 @@ def test_destructive_and_audit_routes_are_for_admins(api, method, path):
 
 def test_every_api_route_is_in_the_list_above():
     """A route added later must be added to the authorisation test too."""
-    prefixes = ("/api/modules", "/api/cases", "/api/evidence", "/api/jobs", "/api/audit")
+    prefixes = ("/api/modules", "/api/cases", "/api/evidence", "/api/jobs", "/api/audit", "/api/iocs",
+                "/api/reports")
     registered = {(method, path) for path, methods in app.openapi()["paths"].items()
                   if path.startswith(prefixes) for method in methods}
-    listed = {(m, p.replace("/x", "/{case_id}" if "cases" in p else "/{evidence_id}" if "evidence" in p
-                            else "/{job_id}")) for m, p in NEW_ROUTES}
+    names = {"cases": "case_id", "evidence": "evidence_id", "jobs": "job_id", "iocs": "ioc_id",
+             "reports": "report_id"}
+    listed = {(m, p.replace("/x", "/{%s}" % names.get(p.split("/")[2], ""))) for m, p in NEW_ROUTES}
     assert registered == listed
 
 

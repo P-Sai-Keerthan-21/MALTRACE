@@ -530,7 +530,7 @@ Writing the tests found one fault in the proposed back-fill: a stored report who
 
 Writing the Phase 3 code found a second one: indicators found inside APK members were not back-filled. Section 7 now includes them.
 
-**Not covered yet:** disk entries, ATT&CK mappings and reports are not written by any code yet; the migration has not run on your real database, or on Linux or macOS; the diagram above has not been rendered here.
+**Not covered yet** (when the migrations were built; disk entries, ATT&CK mappings and reports have been written by application code since Phase 3): the migration has not run on your real database, or on Linux or macOS; the diagram above has not been rendered here.
 
 ---
 

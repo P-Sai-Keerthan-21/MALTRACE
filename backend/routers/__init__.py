@@ -1,4 +1,4 @@
-"""API routes for cases, evidence, jobs and the audit trail.
+"""API routes for cases, evidence, jobs, indicators, reports and the audit trail.
 
 Lists are ``{"total", "items", "limit", "offset"}``. Errors are ``{"detail": ...}``.
 """

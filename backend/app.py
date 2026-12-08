@@ -53,7 +53,9 @@ from .rate_limit import rate_limiter, get_client_ip
 from .logging_config import logger
 from . import audit, jobs, sandbox
 from .errors import PlatformError
-from .routers import audit as audit_routes, cases, evidence as evidence_routes, jobs as job_routes
+from .routers import (
+    audit as audit_routes, cases, evidence as evidence_routes, iocs, jobs as job_routes, reports as report_routes,
+)
 from .upload_guard import UploadGuard
 
 
@@ -473,7 +475,8 @@ def trigger_quarantine_cleanup(
     return {"status": "success", **result}
 
 
-for router in (cases.router, evidence_routes.router, job_routes.router, audit_routes.router):
+for router in (cases.router, evidence_routes.router, job_routes.router, audit_routes.router, iocs.router,
+               report_routes.router):
     app.include_router(router)
 
 

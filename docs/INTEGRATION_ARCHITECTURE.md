@@ -1,7 +1,7 @@
 # MALTRACE Integration Architecture (Phase 2)
 
 **Date:** 2026-12-08  
-**Status:** Approved design, being implemented. Phase 3 steps 1 (evidence, jobs, audit), 2 (network), 3 (disk) and 4 (dynamic) are done; section 20 lists what exists and where it differs.  
+**Status:** Approved design, being implemented. Phase 3 is done: evidence, jobs and audit; network; disk; dynamic; threat intelligence and reporting. Section 20 lists what exists and where it differs. The dashboard (Phase 5) has no view for the new parts yet.  
 **Builds on:** [INTEGRATION_AUDIT.md](INTEGRATION_AUDIT.md), approved with its recommendations (no CAPE server assumed, host-monitoring features dropped, `pytsk3` disk module only, 1 GB disk image limit, `dpkt` and `pytsk3` may be installed in Phase 3).
 
 ---
@@ -557,3 +557,28 @@ New modules: `backend/errors.py`, `audit.py`, `upload_guard.py`, `routers/`.
 - Cancelling a job, and deleting the task or sample on the CAPE host, are not implemented.
 - Screenshots, memory dumps, the capture CAPE records and API call arguments are not imported.
 - The dashboard has no view for dynamic analysis yet (Phase 5).
+
+### Phase 3 step 5: threat intelligence and reporting
+
+**Implemented:** `backend/intel/` (ATT&CK table and case assessment), `GET /api/iocs` (filters `type`, `q`, `case_id`) and `/{id}`, `assessment` on `GET /api/cases/{id}`, `POST /api/cases/{id}/reports`, `GET /api/reports`, `/{id}` and `/{id}/download?format=json|html`, and the audit actions `report_generated` and `report_downloaded`. This replaces step 1's note that the IOC and report routes and the assessment do not exist.
+
+**As built, beyond sections 9 and 10:**
+
+| Point | Built |
+| :--- | :--- |
+| Which run counts | For each submission and module, the latest run that produced a result. A later failed run is shown in coverage but does not remove it |
+| ATT&CK table | 16 static rules (`capability`), one network finding and 16 CAPE signature names (`observed`). Rules that point to no single technique are left unmapped |
+| ATT&CK sources | IDs, names and tactics read from attack.mitre.org on 2026-12-08, signature names from the CAPEv2 community repository. The technique IDs CAPE signatures declare are often retired, so they are not used |
+| Mappings of old results | Rebuilt from stored matches and findings at every server start, so history from before this step is covered and table changes apply to it |
+| Report size | At most 2,000 findings, 10,000 indicators, 5,000 YARA matches and 2,000 mappings, most severe first; the report says when something was left out |
+| Report contents | Findings, not whole module results (no connection, process or file listings). The static engine's error messages are left out because they can quote server paths |
+| HTML defanging | Indicators always; in free text, links and IPv4 addresses, and host names in network and sandbox text only, so file names stay readable |
+
+**Known limits:**
+
+- Reports exist for cases. Analyses made through the original routes belong to no case, and there is no route to move one into a case.
+- A report is a snapshot: purging evidence or deleting an investigation later does not remove it. Deleting the case does.
+- Report generation is not rate limited.
+- The CAPE signature mappings have not been seen on a real sandbox.
+- `GET /api/jobs/{id}/result` and the original analysis routes still return static engine error messages unchanged, which can include a server path.
+- No STIX/TAXII export and no PDF (print the HTML).

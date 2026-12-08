@@ -8,6 +8,7 @@ import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
 from .analyzers import result as module_result
+from .intel import attack_map
 from .database import utc_now_iso
 
 
@@ -285,7 +286,7 @@ def get_result_json(conn: sqlite3.Connection, job_id: str) -> Optional[str]:
 
 
 def write_findings(conn: sqlite3.Connection, job_id: str, result: Dict[str, Any]) -> None:
-    """Record the indicators and YARA matches of a ModuleResult against its job."""
+    """Record the indicators, YARA matches and ATT&CK mappings of a ModuleResult against its job."""
     now = utc_now_iso()
     for kind, value, severity, context in module_result.indicators(result):
         conn.execute("INSERT OR IGNORE INTO iocs (type, value, first_seen_at) VALUES (?, ?, ?)", (kind, value, now))
@@ -303,6 +304,107 @@ def write_findings(conn: sqlite3.Connection, job_id: str, result: Dict[str, Any]
             (job_id, match["rule"], match.get("namespace"), match.get("severity"), match.get("category"),
              match.get("description"), match.get("target") or "file"),
         )
+    for mapping in attack_map.mappings(result):
+        _add_mapping(conn, job_id, mapping)
+
+
+# ------------------------------------------------------------------------ ATT&CK
+
+def _add_mapping(conn: sqlite3.Connection, job_id: str, mapping: Tuple[str, ...]) -> None:
+    conn.execute(
+        "INSERT OR IGNORE INTO mitre_mappings (job_id, technique_id, technique_name, tactic, basis, evidence_key, "
+        "detail) VALUES (?, ?, ?, ?, ?, ?, ?)", (job_id, *mapping))
+
+
+def _marks(values) -> str:
+    return ", ".join("?" * len(values))
+
+
+def refresh_attack_mappings(conn: sqlite3.Connection) -> None:
+    """Derive every mapping again from what is stored, so older results follow the current table."""
+    conn.execute("DELETE FROM mitre_mappings")
+    rules, keys = list(attack_map.YARA_RULES), list(attack_map.FINDINGS)
+    matches = conn.execute(
+        "SELECT y.job_id, y.rule, y.description FROM yara_matches y JOIN analysis_jobs j ON j.id = y.job_id "
+        f"WHERE j.module IN ('static', 'disk') AND y.rule IN ({_marks(rules)})", rules).fetchall()
+    for job_id, rule, description in matches:
+        _add_mapping(conn, job_id, attack_map.row(attack_map.YARA_RULES[rule], "capability", rule, description))
+    findings = conn.execute(
+        "SELECT r.job_id, json_extract(f.value, '$.key'), json_extract(f.value, '$.title') "
+        "FROM analysis_results r, json_each(r.result_json, '$.findings') f "
+        f"WHERE f.type = 'object' AND json_extract(f.value, '$.key') IN ({_marks(keys)})", keys).fetchall()
+    for job_id, key, title in findings:
+        _add_mapping(conn, job_id, attack_map.row(attack_map.FINDINGS[key], "observed", key, title))
+
+
+def list_attack_mappings(conn: sqlite3.Connection, job_ids: List[str]) -> List[Dict[str, Any]]:
+    return [dict(row) for row in conn.execute(
+        "SELECT job_id, technique_id, technique_name, tactic, basis, evidence_key, detail FROM mitre_mappings "
+        "WHERE job_id IN (SELECT value FROM json_each(?)) ORDER BY technique_id, job_id, evidence_key",
+        (json.dumps(job_ids),))]
+
+
+def yara_rules_by_job(conn: sqlite3.Connection, job_ids: List[str]) -> Dict[str, List[str]]:
+    found: Dict[str, List[str]] = {}
+    for job_id, rule in conn.execute(
+            "SELECT DISTINCT job_id, rule FROM yara_matches "
+            "WHERE job_id IN (SELECT value FROM json_each(?)) ORDER BY rule", (json.dumps(job_ids),)):
+        found.setdefault(job_id, []).append(rule)
+    return found
+
+
+# -------------------------------------------------------------------- indicators
+
+# A severity as a number, so that the highest one of several sightings can be taken
+_SEVERITY_RANK = "CASE s.severity " + " ".join(
+    f"WHEN '{name}' THEN {rank}" for rank, name in enumerate(module_result.SEVERITIES)) + " ELSE 0 END"
+_SIGHTED = ("FROM ioc_sightings s JOIN analysis_jobs j ON j.id = s.job_id "
+            "JOIN evidence_submissions b ON b.id = j.submission_id ")
+
+
+def list_iocs(conn: sqlite3.Connection, kind: Optional[str], text: Optional[str], case_id: Optional[str],
+              limit: int, offset: int) -> Tuple[int, List[Dict[str, Any]]]:
+    """Newest first. ``text`` is searched for as written, ignoring case."""
+    clauses, params = [], []
+    if kind:
+        clauses.append("i.type = ?")
+        params.append(kind)
+    if text:
+        escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        clauses.append("i.value LIKE ? ESCAPE '\\'")
+        params.append(f"%{escaped}%")
+    if case_id:
+        clauses.append(f"EXISTS (SELECT 1 {_SIGHTED} WHERE s.ioc_id = i.id AND b.case_id = ?)")
+        params.append(case_id)
+    where = "WHERE " + " AND ".join(clauses) if clauses else ""
+    total = conn.execute(f"SELECT COUNT(*) FROM iocs i {where}", params).fetchone()[0]
+    rows = conn.execute(
+        f"SELECT i.id, i.type, i.value, i.first_seen_at FROM iocs i {where} "
+        "ORDER BY i.first_seen_at DESC, i.id DESC LIMIT ? OFFSET ?", (*params, limit, offset))
+    items = [dict(row) for row in rows]
+    for item in items:
+        counts = conn.execute(
+            f"SELECT COUNT(*), COUNT(DISTINCT b.evidence_id), MAX({_SEVERITY_RANK}) {_SIGHTED} WHERE s.ioc_id = ?",
+            (item["id"],)).fetchone()
+        item.update(sighting_count=counts[0], evidence_count=counts[1],
+                    highest_severity=module_result.SEVERITIES[counts[2] or 0])
+    return total, items
+
+
+def get_ioc(conn: sqlite3.Connection, ioc_id: int) -> Optional[Dict[str, Any]]:
+    row = conn.execute("SELECT id, type, value, first_seen_at FROM iocs WHERE id = ?", (ioc_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def list_sightings(conn: sqlite3.Connection, ioc_id: int, limit: int,
+                   offset: int) -> Tuple[int, List[Dict[str, Any]]]:
+    total = conn.execute("SELECT COUNT(*) FROM ioc_sightings WHERE ioc_id = ?", (ioc_id,)).fetchone()[0]
+    rows = conn.execute(
+        "SELECT s.job_id, j.module, j.finished_at AS seen_at, b.id AS submission_id, b.case_id, b.evidence_id, "
+        f"b.original_name AS file_name, e.sha256, s.severity, s.context {_SIGHTED}"
+        "JOIN evidence_files e ON e.id = b.evidence_id WHERE s.ioc_id = ? ORDER BY s.id DESC LIMIT ? OFFSET ?",
+        (ioc_id, limit, offset))
+    return total, [dict(row) for row in rows]
 
 
 # ------------------------------------------------------------------ disk listing
@@ -340,6 +442,53 @@ def list_disk_entries(conn: sqlite3.Connection, job_id: str, limit: int,
         row["deleted"] = bool(row["deleted"])
         row["details"] = json.loads(row.pop("details_json") or "{}")
     return total, rows
+
+
+# ----------------------------------------------------------------------- reports
+
+def list_case_evidence(conn: sqlite3.Connection, case_id: str) -> List[Dict[str, Any]]:
+    """The case's submissions with their file hashes, oldest first. Never server paths."""
+    return [dict(row) for row in conn.execute(
+        "SELECT s.id AS submission_id, s.original_name AS file_name, s.kind, e.sha256, e.sha1, e.md5, e.size_bytes, "
+        "s.submitted_by_name AS submitted_by, s.submitted_at, e.purged_at "
+        "FROM evidence_submissions s JOIN evidence_files e ON e.id = s.evidence_id "
+        "WHERE s.case_id = ? ORDER BY s.submitted_at, s.id", (case_id,))]
+
+
+def list_job_indicators(conn: sqlite3.Connection, job_ids: List[str]) -> List[Dict[str, Any]]:
+    return [dict(row) for row in conn.execute(
+        "SELECT s.job_id, i.type, i.value, s.severity, s.context FROM ioc_sightings s JOIN iocs i ON i.id = s.ioc_id "
+        "WHERE s.job_id IN (SELECT value FROM json_each(?)) ORDER BY s.id", (json.dumps(job_ids),))]
+
+
+def list_job_yara(conn: sqlite3.Connection, job_ids: List[str]) -> List[Dict[str, Any]]:
+    return [dict(row) for row in conn.execute(
+        "SELECT job_id, rule, namespace, severity, category, description, target FROM yara_matches "
+        "WHERE job_id IN (SELECT value FROM json_each(?)) ORDER BY rule, target, id", (json.dumps(job_ids),))]
+
+
+_REPORT_FIELDS = "id, case_id, title, verdict, content_sha256, created_by_name AS created_by, created_at"
+
+
+def add_report(conn: sqlite3.Connection, report_id: str, case_id: str, title: str, verdict: str, content: str,
+               sha256: str, user: Dict[str, Any], created_at: str) -> None:
+    conn.execute(
+        "INSERT INTO reports (id, case_id, title, verdict, content_json, content_sha256, created_by, "
+        "created_by_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (report_id, case_id, title, verdict, content, sha256, user["id"], user["username"], created_at),
+    )
+
+
+def list_reports(conn: sqlite3.Connection, case_id: Optional[str], limit: int,
+                 offset: int) -> Tuple[int, List[Dict[str, Any]]]:
+    where, params = ("WHERE case_id = ?", (case_id,)) if case_id else ("", ())
+    return _page(conn, f"SELECT {_REPORT_FIELDS} FROM reports", "reports", "created_at DESC, rowid DESC", limit,
+                 offset, where, params)
+
+
+def get_report(conn: sqlite3.Connection, report_id: str) -> Optional[Dict[str, Any]]:
+    row = conn.execute(f"SELECT {_REPORT_FIELDS}, content_json FROM reports WHERE id = ?", (report_id,)).fetchone()
+    return dict(row) if row else None
 
 
 # ------------------------------------------------------------------------- audit

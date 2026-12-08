@@ -252,6 +252,7 @@ def recover() -> int:
     """At startup: fail jobs a previous server left running and clear temporary files."""
     with db_session() as conn:
         failed = store.fail_interrupted_jobs(conn, "Interrupted by a server restart.")
+        store.refresh_attack_mappings(conn)
     for name in ("jobs", "incoming"):
         remove_tree(config.WORK_DIR / name)
     if failed:
