@@ -54,9 +54,12 @@ def setup_logging() -> logging.Logger:
     file_handler.setFormatter(formatter)
     file_handler.addFilter(redactor)
 
-    root_logger.addHandler(console_handler)
-    root_logger.addHandler(file_handler)
-    root_logger.propagate = False
+    # "static_analysis" is the engine's logger; it stays silent unless the host adds handlers
+    for target in (root_logger, logging.getLogger("static_analysis")):
+        target.setLevel(level)
+        target.addHandler(console_handler)
+        target.addHandler(file_handler)
+        target.propagate = False
     return root_logger
 
 

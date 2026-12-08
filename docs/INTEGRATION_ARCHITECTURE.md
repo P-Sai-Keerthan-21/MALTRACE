@@ -1,7 +1,7 @@
 # MALTRACE Integration Architecture (Phase 2)
 
 **Date:** 2026-12-08  
-**Status:** Design for review. Nothing described here is implemented yet.  
+**Status:** Approved design, being implemented. Phase 3 is done: evidence, jobs and audit; network; disk; dynamic; threat intelligence and reporting. Section 20 lists what exists and where it differs. The dashboard (Phase 5) has no view for the new parts yet.  
 **Builds on:** [INTEGRATION_AUDIT.md](INTEGRATION_AUDIT.md), approved with its recommendations (no CAPE server assumed, host-monitoring features dropped, `pytsk3` disk module only, 1 GB disk image limit, `dpkt` and `pytsk3` may be installed in Phase 3).
 
 ---
@@ -181,7 +181,7 @@ The server starts `python -m backend.worker` with the module, input path, a priv
 | Output | Result size capped; stderr logged on the server only |
 | Cleanup | Work directory removed after the job and swept at startup |
 
-To verify in implementation: that killing the virtual-environment launcher on Windows also ends the underlying interpreter.
+Tested on Windows: killing the virtual-environment launcher also ends the underlying interpreter.
 
 Static jobs run in a dispatcher thread, as static analysis does today, with the engine's own limits. Both memory and time limits above apply to child processes only.
 
@@ -203,7 +203,7 @@ Static jobs run in a dispatcher thread, as static analysis does today, with the 
 
 ### 8.1 Static (existing, one fix)
 
-`run_static_analysis` gains `manage_file` (default `True`, today's behaviour). Jobs pass `False` so it cannot delete shared evidence.
+Jobs call `analyze_sample`, which only reads the file. `run_static_analysis`, used by the original routes, keeps today's deletion behaviour.
 
 **Existing defect found during design:** uploads are analysed under their `<name>.quarantine` path, so the engine sees `.quarantine` as the extension and **never reports an extension mismatch for uploaded files**. Reproduced: an executable named `invoice.pdf` is flagged, but not once stored as `invoice.pdf.quarantine`. Proposed fix: `analyze_file(path, config, declared_name=None)` and pass the original name. New analyses can then report a mismatch they previously missed; stored results are not changed.
 
@@ -453,3 +453,132 @@ These were made in this design and were not part of the audit approval:
 6. Evidence is removed only by an administrator.
 7. Capture upload limit of 200 MB.
 8. Files extracted from disk images are deleted after analysis.
+
+---
+
+## 20. Implementation notes
+
+### Phase 3 step 1: evidence, jobs and audit
+
+**Implemented:** `GET /api/modules`, `/api/cases`, `/api/evidence`, `/api/jobs` (with `/{id}/result`) and `/api/audit`; the job dispatcher and limited worker processes; evidence links from the original analysis routes. Only the static module can run. Network, disk and dynamic report "Not implemented yet", and their uploads are stored without a job.
+
+**Not yet:** disk entry, IOC and report routes; the case assessment; `confirm_execution` (arrives with dynamic); the sandbox poller.
+
+**Differences from the design above:**
+
+| Design | Built |
+| :--- | :--- |
+| `manage_file` flag | Jobs call `analyze_sample` instead |
+| Upload middleware enforces the size limit | It also refuses a missing or invalid token before the body is read |
+| Purge removes the stored file | It also removes quarantine copies of the same content |
+| Rate limiter ignores `X-Forwarded-For` unless trusted | `run_server.py` also turns off uvicorn's own handling of it, which applies to connections from 127.0.0.1. If uvicorn is started by hand, pass `--no-proxy-headers` |
+| Original routes record a static job | In the same transaction as the history entry. If linking fails, the history entry is still saved and linked at the next start |
+
+New modules: `backend/errors.py`, `audit.py`, `upload_guard.py`, `routers/`.
+
+**Audit actions:** `login`, `user_created`, `case_created`, `case_deleted`, `evidence_uploaded`, `job_requested`, `analysis_exported`, `investigation_deleted`, `evidence_purged`, `quarantine_cleanup`. Requests refused with 401 or 403 are not recorded.
+
+**Known limits:**
+
+- One server process: the job queue and storage lock are not shared between processes.
+- The worker memory limit is tested on Windows and Linux, not on macOS.
+- The upload rate limit applies after the file has been received.
+- After refusing an oversized upload that declared no length, the server answers 413 and discards whatever the client keeps sending.
+- `POST /api/analyze` still reads the body before checking the token (unchanged from before).
+
+### Phase 3 step 2: network
+
+**Implemented:** `backend/analyzers/network/` (`capture.py` reads the file, `collect.py` gathers connections, DNS and HTTP, `assess.py` produces findings, indicators and the verdict). Captures are queued for it automatically on upload. This replaces step 1's note that network is not implemented. dpkt reads only the container, link, IP, TCP and UDP layers; DNS and HTTP request lines are parsed here, because dpkt drops a whole DNS message over common record types and rejects requests whose body spans packets.
+
+**Differences from section 8.2:**
+
+| Design | Built |
+| :--- | :--- |
+| Findings | At most one of each kind, listing up to 50 items |
+| 500,000 packets | Configurable as `NETWORK_MAX_PACKETS`; the time budget is 80% of `NETWORK_TIMEOUT_SECONDS` |
+| (not stated) | The result lists the 500 largest connections, 1,000 DNS names and 500 HTTP requests, with totals; indicators are capped at 5,000 addresses per IP version, 5,000 domains and 2,000 URLs; the whole result is kept under 15 MB |
+| (not stated) | A DNS message with more than 4 questions is ignored and at most 40 answers are read, so a crafted packet cannot stall the parser |
+
+**Known limits:**
+
+- No TCP reassembly and no TLS inspection (so no server names from TLS).
+- DNS is read on port 53 only; mDNS and DNS over HTTPS or TLS are not decoded.
+- PCAPNG: only the first interface's link type is used, and Simple Packet Blocks are skipped.
+- URLs keep their query strings, which can hold passwords or tokens. They appear in results and in the stored indicators. Cookie, authorisation and other headers are never read out.
+- The domain-name heuristic misses dictionary-based generated names and can flag unusual real ones.
+- Tested with generated captures and the contributed two-packet sample, not with recorded real traffic.
+
+### Phase 3 step 3: disk forensics
+
+**Implemented:** the contributed package in `static_analysis_engine/analyzer/disk/`, adapted by `backend/analyzers/disk.py`; `GET /api/jobs/{id}/disk-entries`; disk images are queued for it automatically on upload. This replaces step 1's note that disk is not implemented. Changes to the contributed code: the validator and pipeline accept a `declared_name`, and the pipeline also returns every YARA match with its file.
+
+**Where it runs:** wherever `pytsk3` loads. On the Windows machine used for development, Smart App Control blocks its unsigned library, so the module reports itself unavailable there; `requirements.txt` installs it on Linux only. Tested on Linux with Python 3.12 in a container.
+
+**Differences from sections 8.3 and 16:**
+
+| Design | Built |
+| :--- | :--- |
+| `DISK_KEEP_EXTRACTED` | Not added. Extracted files are always deleted: they may be live malware, and keeping them would need its own access control and purge |
+| Findings | At most one of each kind, listing up to 50 files |
+| (not stated) | Hashes of files rated medium or higher are stored as indicators; the result lists up to 500 suspicious files and is kept under 15 MB |
+| (not stated) | Characters in file names that cannot be printed, including text-direction overrides, are shown as `\uXXXX` escapes |
+| (not stated) | Time budget is 80% of `DISK_TIMEOUT_SECONDS`; files over 50 MB, and anything past 5,000 files or 1 GB extracted, are listed but not analysed and the job is `partial` |
+
+**Known limits:**
+
+- RAW images only. Deleted files are listed but not recovered; NTFS alternate data streams, unallocated space and shadow copies are not examined.
+- Tested with generated FAT16 and ext4 images (MBR, GPT and no partition table), not with an NTFS image or a real seized disk.
+- Analysing a large image needs up to 1 GB of free space in the data directory while it runs.
+- `disk_main.py`, the contributed command-line tool, keeps extracted files in `static_analysis_engine/output/` unless run with `--cleanup`. The server does not use it.
+
+### Phase 3 step 4: dynamic analysis
+
+**Implemented:** `backend/analyzers/dynamic/` (CAPE client and report reader), `backend/sandbox.py` (submission and polling), `backend/modules.py` (what can run on this server) and `confirm_execution` on `POST /api/jobs`. This replaces step 1's notes that dynamic, `confirm_execution` and the poller do not exist. The contributed dynamic code was not used: it was rewritten, and its behaviour hints and host process and file monitors were dropped as agreed.
+
+**Not tested against a real CAPE.** There is no CAPE server. Endpoint names, form fields, task states and report keys were checked against the CAPEv2 source and documentation on 2026-12-08, and tests use a stand-in that answers the same way, over a mocked transport and over real HTTPS. A real instance can still differ: its `api.conf` can disable calls or require report permissions, and community signatures can use other severity values.
+
+**Differences from sections 8.4 and 16:**
+
+| Design | Built |
+| :--- | :--- |
+| Task status | Read from `tasks/view`, which also follows a task CAPE has recovered under another ID |
+| Failure states | Include `failed_reporting`, which the contribution missed |
+| Verdict | As designed (severity 3 or higher counts as high). If no process ran and nothing was detected it is `not_assessed`, not `no_detections` |
+| Report reading | In a limited child process, like captures and images. All reports of one job: 200 MB at most. At most 25 tasks per job |
+| (not stated) | Private and local addresses and names, guest machine names, signature raw data and CAPE's version are left out of results |
+| (not stated) | A failed or interrupted submission is never sent again. Errors while waiting are retried until `SANDBOX_MAX_WAIT_SECONDS` |
+| (not stated) | The CAPE client ignores proxy settings in the environment and follows no redirects, so the token only goes to the configured address |
+
+**Known limits:**
+
+- `SANDBOX_API_URL` may use `http`, which sends the token and samples unencrypted. Use it only on a trusted link.
+- With `QUARANTINE_RETAIN_SAMPLES=false` the file is deleted when its automatic analysis finishes, usually before dynamic analysis can be requested.
+- One thread submits and polls: a slow sandbox delays other dynamic jobs, not local ones.
+- Cancelling a job, and deleting the task or sample on the CAPE host, are not implemented.
+- Screenshots, memory dumps, the capture CAPE records and API call arguments are not imported.
+- The dashboard has no view for dynamic analysis yet (Phase 5).
+
+### Phase 3 step 5: threat intelligence and reporting
+
+**Implemented:** `backend/intel/` (ATT&CK table and case assessment), `GET /api/iocs` (filters `type`, `q`, `case_id`) and `/{id}`, `assessment` on `GET /api/cases/{id}`, `POST /api/cases/{id}/reports`, `GET /api/reports`, `/{id}` and `/{id}/download?format=json|html`, and the audit actions `report_generated` and `report_downloaded`. This replaces step 1's note that the IOC and report routes and the assessment do not exist.
+
+**As built, beyond sections 9 and 10:**
+
+| Point | Built |
+| :--- | :--- |
+| Which run counts | For each submission and module, the latest run that produced a result. A later failed run is shown in coverage but does not remove it |
+| ATT&CK table | 16 static rules (`capability`), one network finding and 16 CAPE signature names (`observed`). Rules that point to no single technique are left unmapped |
+| ATT&CK sources | IDs, names and tactics read from attack.mitre.org on 2026-12-08, signature names from the CAPEv2 community repository. The technique IDs CAPE signatures declare are often retired, so they are not used |
+| Mappings of old results | Rebuilt from stored matches and findings at every server start, so history from before this step is covered and table changes apply to it |
+| Report size | At most 2,000 findings, 10,000 indicators, 5,000 YARA matches and 2,000 mappings, most severe first; the report says when something was left out |
+| Report contents | Findings, not whole module results (no connection, process or file listings). The static engine's error messages are left out because they can quote server paths |
+| HTML defanging | Indicators always; in free text, links and IPv4 addresses, and host names in network and sandbox text only, so file names stay readable |
+
+**Known limits:**
+
+- Reports exist for cases. Analyses made through the original routes belong to no case, and there is no route to move one into a case.
+- A report is a snapshot: purging evidence or deleting an investigation later does not remove it. Deleting the case does.
+- Report generation is not rate limited.
+- The CAPE signature mappings have not been seen on a real sandbox.
+- `GET /api/jobs/{id}/result` and the original analysis routes still return static engine error messages unchanged, which can include a server path.
+- No STIX/TAXII export and no PDF (print the HTML).

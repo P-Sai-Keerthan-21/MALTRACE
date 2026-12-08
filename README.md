@@ -121,10 +121,10 @@ The application integrates the teammate's static analysis module directly withou
 ### Step 1: Install Python Dependencies
 ```powershell
 # Using the existing virtual environment:
-& "static_analysis_engine\.venv\Scripts\python.exe" -m pip install fastapi uvicorn python-multipart httpx
+& "static_analysis_engine\.venv\Scripts\python.exe" -m pip install -r requirements.txt
 
 # Or using your system Python:
-python -m pip install -r static_analysis_engine/requirements.txt fastapi uvicorn python-multipart httpx
+python -m pip install -r requirements.txt
 ```
 
 ### Step 2: Run Teammate's Test Suite
@@ -172,8 +172,11 @@ npm run dev
 | **YARA Signature Detection** | **FUNCTIONAL** | 23 compiled rules with severity, tags, and string hit offsets |
 | **Persistent Investigation Vault** | **FUNCTIONAL** | SQLite-backed history accessible across application restarts |
 | **JSON Forensic Report Export** | **FUNCTIONAL** | Full static report downloadable as structured JSON |
-| **Dynamic Sandbox Analysis** | **ROADMAP (M2)** | KVM/QEMU guest execution, kernel hooking, and live network capture |
-| **Threat Intelligence & STIX/TAXII** | **ROADMAP (M3)** | OASIS STIX 2.1 object generation and TAXII 2.1 intelligence sharing |
+| **Network Capture Analysis** | **FUNCTIONAL (API only)** | PCAP/PCAPNG connections, DNS and HTTP metadata, indicators and heuristic findings; no dashboard view yet |
+| **Disk Image Forensics** | **FUNCTIONAL on Linux (API only)** | RAW images (`.dd`, `.img`, `.raw`): partitions, file listing, per-file static analysis, indicators; needs `pytsk3`, which Windows Smart App Control blocks; no dashboard view yet |
+| **Dynamic Sandbox Analysis** | **API only; needs your own CAPEv2 server; not yet tried against a real one** | Submits a file to CAPE after explicit confirmation and imports processes, file and registry changes, network activity, signatures and family detections; set the `SANDBOX_*` variables in `.env`; the dashboard view is still a placeholder |
+| **Indicators, ATT&CK Mapping & Case Reports** | **FUNCTIONAL (API only)** | Searchable indicators across all evidence, techniques mapped from specific rules and behaviour, a case verdict with its reasons, and JSON and HTML reports; no dashboard view yet |
+| **STIX/TAXII Sharing** | **ROADMAP (M3)** | OASIS STIX 2.1 object generation and TAXII 2.1 intelligence sharing |
 
 ---
 

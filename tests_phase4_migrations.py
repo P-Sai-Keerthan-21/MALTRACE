@@ -157,6 +157,24 @@ def test_upgrade_backfills_yara_matches_and_normalised_indicators(mig, legacy_db
         ("inv1", "PE_UPX_Packed", "low"), ("inv2", "PE_UPX_Packed", "low")]
 
 
+def test_upgrade_backfills_indicators_found_inside_apk_members(mig, empty_db):
+    add_investigation(empty_db, "apk", report={"strings": {
+        "iocs": {"urls": [{"value": "http://evil.example/A"}]},
+        "apk_members": {
+            "classes.dex": {"iocs": {"ipv4": [{"value": "203.0.113.7"}],
+                                     "urls": [{"value": "http://evil.example/A"}]}},
+            "AndroidManifest.xml": {"error": "total read budget exhausted"},
+            "odd.dex": "not an object",
+        },
+    }})
+
+    mig.upgrade(empty_db)
+
+    assert query(empty_db, "SELECT type, value FROM iocs ORDER BY type") == [
+        ("ipv4", "203.0.113.7"), ("url", "http://evil.example/A")]
+    assert count(empty_db, "ioc_sightings") == 2            # the repeated URL is one sighting
+
+
 def test_investigation_without_a_valid_hash_gets_no_evidence(mig, empty_db):
     add_investigation(empty_db, "nohash", sha256="N/A", status="error", report={})
 

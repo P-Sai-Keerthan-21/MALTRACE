@@ -370,7 +370,7 @@ python -m backend.migrations status|upgrade|downgrade [--database PATH]
 
 `data/backups/` is in `.gitignore`. Backups are full copies, including password hashes, and are never deleted automatically.
 
-The back-fill below only touches investigations that have no job, so the application also runs it at startup. That picks up investigations written if an older version of the code is run against an upgraded database. Until the Phase 3 job layer records them directly, it is also how analyses made since the last start get their rows: at the next start.
+The back-fill below only touches investigations that have no job, so the application also runs it at startup. That picks up investigations written if an older version of the code is run against an upgraded database. The original analysis routes now record these rows themselves; if that ever fails, the next start does it.
 
 ---
 
@@ -421,16 +421,36 @@ JOIN backfill_ids b ON b.id = i.id,
 WHERE m.type = 'object';
 
 CREATE TEMP TABLE backfill_iocs AS
-SELECT i.id AS job_id,
+WITH blocks (job_id, created_at, iocs) AS (
+    -- indicators of the file itself
+    SELECT i.id, i.created_at,
+           CASE WHEN json_valid(i.report_json) THEN
+                CASE WHEN json_type(i.report_json, '$.strings.iocs') = 'object'
+                     THEN json_extract(i.report_json, '$.strings.iocs') ELSE '{}' END
+           ELSE '{}' END
+    FROM investigations i
+    JOIN backfill_ids b ON b.id = i.id
+    UNION ALL
+    -- indicators found inside APK members (manifest, DEX)
+    SELECT i.id, i.created_at,
+           CASE WHEN m.type = 'object' THEN
+                CASE WHEN json_type(m.value, '$.iocs') = 'object'
+                     THEN json_extract(m.value, '$.iocs') ELSE '{}' END
+           ELSE '{}' END
+    FROM investigations i
+    JOIN backfill_ids b ON b.id = i.id,
+         json_each(CASE WHEN json_valid(i.report_json) THEN i.report_json ELSE '{}' END,
+                   '$.strings.apk_members') m
+)
+SELECT t.job_id,
        CASE k.key WHEN 'urls' THEN 'url' WHEN 'ipv4' THEN 'ipv4' WHEN 'domains' THEN 'domain'
                   WHEN 'emails' THEN 'email' WHEN 'windows_paths' THEN 'windows_path'
                   WHEN 'unix_paths' THEN 'unix_path' WHEN 'registry_keys' THEN 'registry_key' END AS type,
        CASE WHEN k.key = 'domains' THEN lower(rtrim(json_extract(x.value, '$.value'), '.'))
             ELSE json_extract(x.value, '$.value') END AS value,
-       replace(i.created_at, '+00:00', 'Z') AS seen_at
-FROM investigations i
-JOIN backfill_ids b ON b.id = i.id,
-     json_each(CASE WHEN json_valid(i.report_json) THEN i.report_json ELSE '{}' END, '$.strings.iocs') k,
+       replace(t.created_at, '+00:00', 'Z') AS seen_at
+FROM blocks t,
+     json_each(t.iocs) k,
      json_each(CASE WHEN k.type = 'array' THEN k.value ELSE '[]' END) x
 WHERE x.type = 'object';
 
@@ -487,7 +507,7 @@ Run on 2026-12-08 with SQLite 3.49.1 and Python 3.12. The local database was onl
 
 | Check | Result |
 | :--- | :--- |
-| Upgrade and back-fill | 188 investigations → 8 evidence files, 188 submissions, 188 jobs, 85 YARA matches, 18 indicators, 65 sightings; matches an independent calculation |
+| Upgrade and back-fill | 188 investigations → 8 evidence files, 188 submissions, 188 jobs, 85 YARA matches, 19 indicators, 77 sightings; matches an independent calculation |
 | Existing `users`, `investigations`, `investigation_strings` | Content identical before and after upgrade, and after rollback |
 | `integrity_check`, `foreign_key_check` | Clean |
 | Repeated and catch-up back-fill | No duplicates; a later investigation is picked up; one without a hash is skipped |
@@ -501,14 +521,16 @@ Run on 2026-12-08 with SQLite 3.49.1 and Python 3.12. The local database was onl
 
 | Check | Result |
 | :--- | :--- |
-| `tests_phase4_migrations.py` | 32 tests pass |
-| All existing tests | 80 pytest tests and 12 backend checkpoints pass |
+| `tests_phase4_migrations.py` | 33 tests pass |
+| Tests that predate the migration | 80 pytest tests and 12 backend checkpoints pass |
 | Real server started on a copy of the local database | Upgraded after writing a backup; the three existing tables unchanged; all 188 old investigations and their strings load over HTTP; a new sample analysis works |
-| Restart, delete, command line | No second backup; the new analysis is linked; deleting it removes its job and matches; `downgrade` and `upgrade` leave existing tables unchanged |
+| Restart, delete, command line | No second backup; the new analysis is linked once; deleting it removes its job and matches; `downgrade` and `upgrade` leave existing tables unchanged |
 
 Writing the tests found one fault in the proposed back-fill: a stored report whose indicator list was not an array stopped the whole upgrade (`malformed JSON`). Section 7 now skips such values.
 
-**Not covered yet:** application code does not read or write the new tables beyond the back-fill (Phase 3); the migration has not run on your real database, or on Linux or macOS; the diagram above has not been rendered here.
+Writing the Phase 3 code found a second one: indicators found inside APK members were not back-filled. Section 7 now includes them.
+
+**Not covered yet** (when the migrations were built; disk entries, ATT&CK mappings and reports have been written by application code since Phase 3): the migration has not run on your real database, or on Linux or macOS; the diagram above has not been rendered here.
 
 ---
 

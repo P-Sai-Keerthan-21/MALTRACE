@@ -65,6 +65,18 @@ class Settings(BaseSettings):
     RATE_LIMIT_ANALYZE_PER_MINUTE: int = 15
     RATE_LIMIT_AUTH_PER_MINUTE: int = 20
 
+    # Believe X-Forwarded-For only behind a reverse proxy that sets it
+    TRUST_PROXY_HEADERS: bool = False
+
+    # Evidence storage & analysis jobs (MAX_UPLOAD_SIZE_BYTES stays the limit for ordinary files)
+    MAX_PCAP_SIZE_BYTES: int = 200 * 1024 * 1024
+    MAX_DISK_IMAGE_SIZE_BYTES: int = 1024 * 1024 * 1024
+    JOB_WORKERS: int = Field(default=2, ge=1, le=16)
+    NETWORK_TIMEOUT_SECONDS: int = Field(default=300, ge=1)
+    NETWORK_MAX_PACKETS: int = Field(default=500_000, ge=1)
+    DISK_TIMEOUT_SECONDS: int = Field(default=1800, ge=1)
+    WORKER_MEMORY_LIMIT_MB: int = Field(default=1024, ge=64)
+
     # CORS (Explicitly configured origins; no wildcard)
     ALLOWED_ORIGINS: List[str] = Field(
         default_factory=lambda: [
@@ -86,12 +98,18 @@ class Settings(BaseSettings):
     DEFAULT_ANALYST_USERNAME: str = "analyst"
     DEFAULT_ANALYST_PASSWORD: Optional[SecretStr] = None
 
-    # Future Dynamic Sandbox Placeholders (Milestone 2)
+    # Dynamic analysis in a CAPE sandbox (off unless enabled and an address is set)
     SANDBOX_ENABLED: bool = False
     SANDBOX_PROVIDER: str = "cape"
     SANDBOX_API_URL: str = ""
     SANDBOX_API_KEY: SecretStr = Field(default_factory=lambda: SecretStr(""))
-    SANDBOX_TIMEOUT_SECONDS: int = 120
+    SANDBOX_TIMEOUT_SECONDS: int = Field(default=120, ge=1)          # how long the sample runs
+    SANDBOX_MAX_WAIT_SECONDS: int = Field(default=1800, ge=1)        # how long a job waits for the report
+    SANDBOX_MAX_FILE_BYTES: int = Field(default=100 * 1024 * 1024, ge=1)
+    # Always sent with a submission: without one CAPE may choose an outbound route by itself
+    SANDBOX_NETWORK_ROUTE: str = Field(default="none", pattern=r"^[A-Za-z0-9_.:-]{1,64}$")
+    SANDBOX_VERIFY_TLS: bool = True
+    SANDBOX_CA_BUNDLE: str = ""
 
     # Internal flags (never serialized or logged)
     _ephemeral_jwt_secret: bool = PrivateAttr(default=False)
@@ -108,6 +126,10 @@ class Settings(BaseSettings):
     def validate_security_configuration(self) -> "Settings":
         env = self.ENVIRONMENT.strip().lower()
         is_prod = env == "production"
+
+        if is_prod and not self.SANDBOX_VERIFY_TLS:
+            raise ValueError("PRODUCTION SECURITY ERROR: SANDBOX_VERIFY_TLS cannot be turned off; "
+                             "set SANDBOX_CA_BUNDLE for a private certificate authority.")
 
         # 1. Validate JWT_SECRET_KEY
         raw_jwt = self.JWT_SECRET_KEY.get_secret_value().strip() if self.JWT_SECRET_KEY else ""
@@ -167,6 +189,8 @@ STATIC_ENGINE_DIR = BASE_DIR / "static_analysis_engine"
 DATA_DIR = settings.DATA_DIR
 UPLOADS_DIR = settings.UPLOADS_DIR
 DATABASE_PATH = settings.DATABASE_PATH
+EVIDENCE_DIR = settings.DATA_DIR / "evidence"     # content-addressed evidence files
+WORK_DIR = settings.DATA_DIR / "work"             # incoming uploads and per-job scratch space
 FRONTEND_DIST_DIR = BASE_DIR / "frontend" / "dist"
 LOG_DIR = settings.LOG_DIR
 

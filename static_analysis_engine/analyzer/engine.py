@@ -7,7 +7,7 @@ import json
 import os
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .config import SEVERITY_ORDER, AnalysisConfig
 from .exceptions import AnalysisError, ValidationError
@@ -72,7 +72,7 @@ def _stage_hashes(ctx: _Context) -> dict:
 
 
 def _stage_file_type(ctx: _Context) -> dict:
-    return detect_file_type(ctx.vf.path, ctx.vf.size)
+    return detect_file_type(ctx.vf.path, ctx.vf.size, ctx.vf.name)
 
 
 def _stage_file_info(ctx: _Context) -> dict:
@@ -90,7 +90,8 @@ def _stage_metadata(ctx: _Context) -> dict:
 
 
 # ---------------------------------------------------------------- public API
-def analyze_file(path, config: AnalysisConfig = None) -> dict:
+def analyze_file(path, config: AnalysisConfig = None, declared_name: str = None) -> dict:
+    """declared_name: the file's original name, when it is stored under another one."""
     config = config or AnalysisConfig()
     started = time.perf_counter()
     try:
@@ -99,6 +100,8 @@ def analyze_file(path, config: AnalysisConfig = None) -> dict:
             display_name = os.fsdecode(display_name)
     except TypeError:
         display_name = None
+    if declared_name:
+        display_name = os.path.basename(declared_name)
     result = _new_result(display_name)
 
     try:
@@ -108,6 +111,8 @@ def analyze_file(path, config: AnalysisConfig = None) -> dict:
         result["errors"].append({"stage": "validation", "error_type": type(exc).__name__, "message": str(exc)})
         return _finalize(result, started)
 
+    if declared_name:
+        vf = replace(vf, name=display_name)
     result["file"] = {"name": vf.name, "size_bytes": vf.size}
     ctx = _Context(vf=vf, config=config, result=result)
     log.info("Starting analysis: name=%s size=%d", vf.name, vf.size)
