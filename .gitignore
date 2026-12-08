@@ -27,6 +27,7 @@ data/*.db
 data/*.db-wal
 data/*.db-shm
 data/*.db.bak
+data/backups/
 data/quarantine_uploads/*
 !data/quarantine_uploads/.gitkeep
 logs/

@@ -3,6 +3,7 @@ import json
 from contextlib import contextmanager
 from typing import Dict, Any, List, Optional, Iterator
 from datetime import datetime, timezone
+from . import migrations
 from .config import DATABASE_PATH
 from .logging_config import logger
 
@@ -105,6 +106,9 @@ def init_db() -> None:
             "CREATE INDEX IF NOT EXISTS idx_inv_strings_inv_enc ON investigation_strings(investigation_id, encoding)"
         )
 
+    # Versioned schema (backs up first), then link investigations written by older code
+    migrations.upgrade(DATABASE_PATH)
+    migrations.catch_up(DATABASE_PATH)
     logger.info("Database initialized (SQLite WAL mode enabled)")
 
 
@@ -158,13 +162,24 @@ def save_investigation(record: Dict[str, Any]) -> str:
 
     with db_session() as conn:
         cursor = conn.cursor()
+        # Upsert, not INSERT OR REPLACE: replacing deletes the row, which cascades to
+        # the job, results and matches that reference this investigation.
         cursor.execute("""
-            INSERT OR REPLACE INTO investigations (
+            INSERT INTO investigations (
                 id, filename, sha256, sha1, md5, file_size, file_type,
                 verdict, highest_severity, yara_match_count, iocs_count,
                 status, duration_ms, created_at, report_json,
                 submitted_by, quarantine_path, error_message
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                filename = excluded.filename, sha256 = excluded.sha256, sha1 = excluded.sha1,
+                md5 = excluded.md5, file_size = excluded.file_size, file_type = excluded.file_type,
+                verdict = excluded.verdict, highest_severity = excluded.highest_severity,
+                yara_match_count = excluded.yara_match_count, iocs_count = excluded.iocs_count,
+                status = excluded.status, duration_ms = excluded.duration_ms,
+                created_at = excluded.created_at, report_json = excluded.report_json,
+                submitted_by = excluded.submitted_by, quarantine_path = excluded.quarantine_path,
+                error_message = excluded.error_message
         """, (
             inv_id,
             record["filename"],
