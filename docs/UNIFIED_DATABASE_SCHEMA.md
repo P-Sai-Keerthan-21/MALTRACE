@@ -1,7 +1,7 @@
 # MALTRACE Unified Database Schema (Phase 4)
 
 **Date:** 2026-12-08  
-**Status:** Migration 1 is implemented in `backend/migrations/` (Phase 4b), uncommitted. It has run on copies only; your real database has not been changed. Application code does not use the new tables yet (Phase 3).  
+**Status:** Migration 1 is implemented in `backend/migrations/` (Phase 4b). It has run on copies only; your real database has not been changed. Application code does not use the new tables yet (Phase 3).  
 **Builds on:** [INTEGRATION_ARCHITECTURE.md](INTEGRATION_ARCHITECTURE.md), section 11.
 
 One SQLite database (`data/investigations.db`), as today. Sample and evidence files stay on disk; the database holds metadata, hashes and results.
