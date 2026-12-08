@@ -77,6 +77,20 @@ class Raising(_Fake):
         raise ValueError("parser failed at C:/secret/internal/path")
 
 
+class DiskListing(_Fake):
+    """A disk result with a file listing, including two things that are not entries."""
+
+    def run(self, path, declared_name, options):
+        entries = [
+            {"partition_index": 0, "path": "/a.txt", "inode": 4, "type": "file", "size": 5,
+             "deleted": False, "sha256": None, "severity": None, "details": {}},
+            {"partition_index": 0, "path": "/gone.exe", "inode": 5, "type": "file", "size": 9,
+             "deleted": True, "sha256": "ab" * 32, "severity": "medium", "details": {}},
+            "not an entry", {"path": 7},
+        ]
+        return result(module="disk", details={"entries": entries, "options": options})
+
+
 class Garbage(_Fake):
     def run(self, path, declared_name, options):
         return {"verdict": "definitely evil"}

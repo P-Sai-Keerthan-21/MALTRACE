@@ -72,6 +72,17 @@ def get_result(job_id: str) -> Dict[str, Any]:
     return json.loads(stored)
 
 
+def list_disk_entries(job_id: str, limit: int, offset: int) -> Tuple[int, List[Dict[str, Any]]]:
+    """One page of the files found in a disk image."""
+    job = get_job(job_id)
+    if job["module"] != "disk":
+        raise NotFound("This job has no file listing.")
+    if job["status"] in ("queued", "running"):
+        raise Conflict("The job has not finished yet.")
+    with db_session() as conn:
+        return store.list_disk_entries(conn, job_id, limit, offset)
+
+
 # ---------------------------------------------------------------------- queueing
 
 def request_job(submission_id: str, module: str, user: Dict[str, Any],
@@ -87,7 +98,8 @@ def request_job(submission_id: str, module: str, user: Dict[str, Any],
             submission = store.get_submission(conn, submission_id)
         if not submission:
             raise NotFound("Submission not found.")
-        limit = {"static": settings.MAX_UPLOAD_SIZE_BYTES, "network": settings.MAX_PCAP_SIZE_BYTES}.get(module)
+        limit = {"static": settings.MAX_UPLOAD_SIZE_BYTES, "network": settings.MAX_PCAP_SIZE_BYTES,
+                 "disk": settings.MAX_DISK_IMAGE_SIZE_BYTES}.get(module)
         if limit is not None and submission["size_bytes"] > limit:
             raise TooLarge(f"This file is larger than {module} analysis accepts.")
         if evidence.locate(submission["evidence_id"]) is None:
@@ -152,9 +164,12 @@ def _run_child(job: Dict[str, Any], path) -> None:
     module = job["module"]
     timeout = {"network": settings.NETWORK_TIMEOUT_SECONDS, "disk": settings.DISK_TIMEOUT_SECONDS}[module]
     options = json.loads(job["options_json"]) if job["options_json"] else {}
+    # Stop by itself, with a partial result, before the process is killed
     if module == "network":
-        # Stop by itself, with a partial result, before the process is killed
         options.update(max_packets=settings.NETWORK_MAX_PACKETS, time_budget_seconds=timeout * 0.8)
+    elif module == "disk":
+        options.update(max_image_size_bytes=settings.MAX_DISK_IMAGE_SIZE_BYTES,
+                       time_budget_seconds=timeout * 0.8)
     work_dir = config.WORK_DIR / "jobs" / job["id"]
     work_dir.mkdir(parents=True, exist_ok=True)
     try:
@@ -172,8 +187,11 @@ def _run_child(job: Dict[str, Any], path) -> None:
         _remove_tree(work_dir)
 
     status = {"success": "success", "partial": "partial", "error": "failed"}[result["status"]]
+    # A disk image's file listing is too long to keep in the result: it is stored and paged on its own
+    entries = result["details"].pop("entries", []) if module == "disk" else []
     with db_session() as conn:
         store.save_result(conn, job["id"], result)
+        store.write_disk_entries(conn, job["id"], entries)
         store.write_findings(conn, job["id"], result)
         store.finish_job(conn, job["id"], status,
                          "The analyzer could not process this evidence." if status == "failed" else None)

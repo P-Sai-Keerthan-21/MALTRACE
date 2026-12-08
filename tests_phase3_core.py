@@ -178,7 +178,8 @@ def test_ordinary_file_queues_a_static_job(platform):
     assert platform.query("SELECT requested_by_name, status FROM analysis_jobs") == [("analyst_t", "queued")]
 
 
-def test_evidence_without_a_module_is_stored_and_says_why_nothing_was_queued(platform):
+def test_evidence_without_a_module_is_stored_and_says_why_nothing_was_queued(platform, monkeypatch):
+    monkeypatch.delitem(analyzers.REGISTRY, "disk", raising=False)
     result = platform.ingest(b"\x00" * 1024, "disk.dd")
 
     assert result["jobs"] == []
@@ -363,7 +364,7 @@ def test_a_module_can_be_run_again_on_the_same_submission(platform):
 
 @pytest.mark.parametrize("module, error", [
     ("static", "Conflict"),           # already queued
-    ("disk", "Conflict"),             # module not available
+    ("dynamic", "Conflict"),          # module not available
     ("magic", "InvalidRequest"),
 ])
 def test_job_requests_that_are_refused(platform, module, error):

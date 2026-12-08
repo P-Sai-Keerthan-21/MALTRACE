@@ -8,7 +8,7 @@ from typing import Any, Dict, Tuple
 
 from .result import SCHEMA_VERSION, SEVERITIES, VERDICTS
 
-_IOC_KEYS = {
+IOC_KEYS = {          # the engine's name -> the platform's indicator type
     "urls": "url", "ipv4": "ipv4", "domains": "domain", "emails": "email",
     "windows_paths": "windows_path", "unix_paths": "unix_path", "registry_keys": "registry_key",
 }
@@ -37,8 +37,8 @@ def to_module_result(report: Dict[str, Any]) -> Dict[str, Any]:
     for block in [strings] + list(_mapping(strings.get("apk_members")).values()):
         for key, items in _mapping(_mapping(block).get("iocs")).items():
             for item in _list(items):
-                if key in _IOC_KEYS and isinstance(item, dict):
-                    indicators.append({"type": _IOC_KEYS[key], "value": item.get("value"),
+                if key in IOC_KEYS and isinstance(item, dict):
+                    indicators.append({"type": IOC_KEYS[key], "value": item.get("value"),
                                        "severity": "info", "context": "static strings"})
 
     verdict = summary.get("verdict")

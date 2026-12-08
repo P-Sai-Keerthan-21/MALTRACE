@@ -34,6 +34,8 @@ data/quarantine_uploads/*
 !data/quarantine_uploads/.gitkeep
 logs/
 *.log
+# Files the disk forensics command-line tool copies out of an image
+static_analysis_engine/output/
 
 # IDE / OS
 .vscode/

@@ -1,7 +1,7 @@
 # MALTRACE Integration Architecture (Phase 2)
 
 **Date:** 2026-12-08  
-**Status:** Approved design, being implemented. Phase 3 steps 1 (evidence, jobs, audit) and 2 (network) are done; section 20 lists what exists and where it differs.  
+**Status:** Approved design, being implemented. Phase 3 steps 1 (evidence, jobs, audit), 2 (network) and 3 (disk) are done; section 20 lists what exists and where it differs.  
 **Builds on:** [INTEGRATION_AUDIT.md](INTEGRATION_AUDIT.md), approved with its recommendations (no CAPE server assumed, host-monitoring features dropped, `pytsk3` disk module only, 1 GB disk image limit, `dpkt` and `pytsk3` may be installed in Phase 3).
 
 ---
@@ -481,7 +481,7 @@ New modules: `backend/errors.py`, `audit.py`, `upload_guard.py`, `routers/`.
 **Known limits:**
 
 - One server process: the job queue and storage lock are not shared between processes.
-- The worker memory limit has not been tested on Linux or macOS.
+- The worker memory limit is tested on Windows and Linux, not on macOS.
 - The upload rate limit applies after the file has been received.
 - After refusing an oversized upload that declared no length, the server answers 413 and discards whatever the client keeps sending.
 - `POST /api/analyze` still reads the body before checking the token (unchanged from before).
@@ -507,3 +507,26 @@ New modules: `backend/errors.py`, `audit.py`, `upload_guard.py`, `routers/`.
 - URLs keep their query strings, which can hold passwords or tokens. They appear in results and in the stored indicators. Cookie, authorisation and other headers are never read out.
 - The domain-name heuristic misses dictionary-based generated names and can flag unusual real ones.
 - Tested with generated captures and the contributed two-packet sample, not with recorded real traffic.
+
+### Phase 3 step 3: disk forensics
+
+**Implemented:** the contributed package in `static_analysis_engine/analyzer/disk/`, adapted by `backend/analyzers/disk.py`; `GET /api/jobs/{id}/disk-entries`; disk images are queued for it automatically on upload. This replaces step 1's note that disk is not implemented. Changes to the contributed code: the validator and pipeline accept a `declared_name`, and the pipeline also returns every YARA match with its file.
+
+**Where it runs:** wherever `pytsk3` loads. On the Windows machine used for development, Smart App Control blocks its unsigned library, so the module reports itself unavailable there; `requirements.txt` installs it on Linux only. Tested on Linux with Python 3.12 in a container.
+
+**Differences from sections 8.3 and 16:**
+
+| Design | Built |
+| :--- | :--- |
+| `DISK_KEEP_EXTRACTED` | Not added. Extracted files are always deleted: they may be live malware, and keeping them would need its own access control and purge |
+| Findings | At most one of each kind, listing up to 50 files |
+| (not stated) | Hashes of files rated medium or higher are stored as indicators; the result lists up to 500 suspicious files and is kept under 15 MB |
+| (not stated) | Characters in file names that cannot be printed, including text-direction overrides, are shown as `\uXXXX` escapes |
+| (not stated) | Time budget is 80% of `DISK_TIMEOUT_SECONDS`; files over 50 MB, and anything past 5,000 files or 1 GB extracted, are listed but not analysed and the job is `partial` |
+
+**Known limits:**
+
+- RAW images only. Deleted files are listed but not recovered; NTFS alternate data streams, unallocated space and shadow copies are not examined.
+- Tested with generated FAT16 and ext4 images (MBR, GPT and no partition table), not with an NTFS image or a real seized disk.
+- Analysing a large image needs up to 1 GB of free space in the data directory while it runs.
+- `disk_main.py`, the contributed command-line tool, keeps extracted files in `static_analysis_engine/output/` unless run with `--cleanup`. The server does not use it.

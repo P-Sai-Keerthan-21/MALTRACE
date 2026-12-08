@@ -287,6 +287,43 @@ def write_findings(conn: sqlite3.Connection, job_id: str, result: Dict[str, Any]
         )
 
 
+# ------------------------------------------------------------------ disk listing
+
+def write_disk_entries(conn: sqlite3.Connection, job_id: str, entries: Any) -> None:
+    """Store a disk analyzer's file listing; anything that is not an entry is dropped."""
+    def whole(value: Any) -> Optional[int]:
+        return value if isinstance(value, int) and -2**63 <= value < 2**63 else None
+
+    def text(value: Any) -> Optional[str]:
+        return value if isinstance(value, str) else None
+
+    rows = [
+        (job_id, whole(item.get("partition_index")) or 0, item["path"], whole(item.get("inode")), item["type"],
+         whole(item.get("size")), 1 if item.get("deleted") else 0, text(item.get("sha256")),
+         item.get("severity") if item.get("severity") in module_result.SEVERITIES else None,
+         json.dumps(item.get("details") or {}))
+        for item in (entries if isinstance(entries, list) else [])
+        if isinstance(item, dict) and isinstance(item.get("path"), str) and isinstance(item.get("type"), str)
+    ]
+    conn.executemany(
+        "INSERT INTO disk_entries (job_id, partition_index, path, inode, entry_type, size_bytes, deleted, "
+        "sha256, severity, details_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows,
+    )
+
+
+def list_disk_entries(conn: sqlite3.Connection, job_id: str, limit: int,
+                      offset: int) -> Tuple[int, List[Dict[str, Any]]]:
+    total, rows = _page(
+        conn, "SELECT partition_index, path, inode, entry_type AS type, size_bytes AS size, deleted, sha256, "
+        "severity, details_json FROM disk_entries", "disk_entries", "id", limit, offset,
+        "WHERE job_id = ?", (job_id,),
+    )
+    for row in rows:
+        row["deleted"] = bool(row["deleted"])
+        row["details"] = json.loads(row.pop("details_json") or "{}")
+    return total, rows
+
+
 # ------------------------------------------------------------------------- audit
 
 def add_audit_event(conn: sqlite3.Connection, action: str, actor_id: Optional[str], actor_name: Optional[str],

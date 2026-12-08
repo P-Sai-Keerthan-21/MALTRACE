@@ -64,7 +64,7 @@ NEW_ROUTES = [
     ("get", "/api/modules"), ("get", "/api/cases"), ("post", "/api/cases"), ("get", "/api/cases/x"),
     ("delete", "/api/cases/x"), ("post", "/api/evidence"), ("get", "/api/evidence"), ("get", "/api/evidence/x"),
     ("delete", "/api/evidence/x"), ("post", "/api/jobs"), ("get", "/api/jobs"), ("get", "/api/jobs/x"),
-    ("get", "/api/jobs/x/result"), ("get", "/api/audit"),
+    ("get", "/api/jobs/x/result"), ("get", "/api/jobs/x/disk-entries"), ("get", "/api/audit"),
 ]
 ADMIN_ROUTES = [("delete", "/api/cases/x"), ("delete", "/api/evidence/x"), ("get", "/api/audit")]
 
@@ -164,7 +164,7 @@ def test_modules_say_what_is_available(api):
 
     assert modules["static"]["available"] is True and modules["network"]["available"] is True
     assert set(modules) == {"static", "network", "disk", "dynamic"}
-    assert modules["disk"] == {"name": "disk", "available": False, "reason": "Not implemented yet."}
+    assert modules["dynamic"] == {"name": "dynamic", "available": False, "reason": "Not implemented yet."}
 
 
 def test_job_requests_over_http(api):

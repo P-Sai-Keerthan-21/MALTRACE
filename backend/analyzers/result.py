@@ -1,4 +1,5 @@
 """The ModuleResult every analysis module is reduced to (INTEGRATION_ARCHITECTURE.md, section 5)."""
+import json
 from typing import Any, Dict, Iterator, Tuple
 
 SCHEMA_VERSION = "1.0"
@@ -33,6 +34,22 @@ def validate(result: Any, module: str) -> Dict[str, Any]:
         highest_severity=result.get("highest_severity"), details=result.get("details", {}),
     )
     return cleaned
+
+
+def fit(result: Dict[str, Any], limit: int, detail_keys: Tuple[str, ...],
+        top_keys: Tuple[str, ...]) -> Dict[str, Any]:
+    """Shorten the longest of the named lists until the result is small enough to return and store."""
+    if len(json.dumps(result)) <= limit:
+        return result
+    result["status"] = "partial" if result["status"] == "success" else result["status"]
+    result["warnings"].append("The result was too large to keep everything; some entries were left out.")
+    lists = [(result["details"], key) for key in detail_keys] + [(result, key) for key in top_keys]
+    while len(json.dumps(result)) > limit:
+        holder, key = max(lists, key=lambda item: len(json.dumps(item[0][item[1]])))
+        if not holder[key]:
+            break
+        holder[key] = holder[key][:len(holder[key]) // 2]
+    return result
 
 
 def indicators(result: Dict[str, Any]) -> Iterator[Tuple[str, str, str, str]]:

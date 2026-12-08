@@ -173,6 +173,7 @@ npm run dev
 | **Persistent Investigation Vault** | **FUNCTIONAL** | SQLite-backed history accessible across application restarts |
 | **JSON Forensic Report Export** | **FUNCTIONAL** | Full static report downloadable as structured JSON |
 | **Network Capture Analysis** | **FUNCTIONAL (API only)** | PCAP/PCAPNG connections, DNS and HTTP metadata, indicators and heuristic findings; no dashboard view yet |
+| **Disk Image Forensics** | **FUNCTIONAL on Linux (API only)** | RAW images (`.dd`, `.img`, `.raw`): partitions, file listing, per-file static analysis, indicators; needs `pytsk3`, which Windows Smart App Control blocks; no dashboard view yet |
 | **Dynamic Sandbox Analysis** | **ROADMAP (M2)** | KVM/QEMU guest execution, kernel hooking, and live network capture |
 | **Threat Intelligence & STIX/TAXII** | **ROADMAP (M3)** | OASIS STIX 2.1 object generation and TAXII 2.1 intelligence sharing |
 

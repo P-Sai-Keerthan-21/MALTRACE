@@ -4,12 +4,11 @@ The capture and collection modules need dpkt, so they are imported when a job ru
 the server must start without it and report the module as unavailable.
 """
 import importlib.util
-import json
 import time
 from pathlib import Path
 from typing import Any, Dict, Tuple
 
-from ..result import SCHEMA_VERSION
+from ..result import SCHEMA_VERSION, fit
 
 MAX_RESULT_BYTES = 15 * 1024 * 1024           # below what the worker process may return
 
@@ -97,23 +96,9 @@ def _analyze(capture, options: Dict[str, Any]) -> Dict[str, Any]:
         "http": collector.http_list(),
         "limitations": LIMITATIONS,
     }
-    return _fit(_result("partial" if warnings else "success", verdict, highest_severity=highest_severity,
-                        findings=findings, indicators=indicators, details=details, warnings=warnings))
-
-
-def _fit(result: Dict[str, Any]) -> Dict[str, Any]:
-    """Shorten the longest lists until the result is small enough to return and store."""
-    if len(json.dumps(result)) <= MAX_RESULT_BYTES:
-        return result
-    result["status"] = "partial"
-    result["warnings"].append("The result was too large to keep everything; some entries were left out.")
-    lists = [(result["details"], key) for key in ("connections", "dns", "http")] + [(result, "indicators")]
-    while len(json.dumps(result)) > MAX_RESULT_BYTES:
-        holder, key = max(lists, key=lambda item: len(json.dumps(item[0][item[1]])))
-        if not holder[key]:
-            break
-        holder[key] = holder[key][:len(holder[key]) // 2]
-    return result
+    result = _result("partial" if warnings else "success", verdict, highest_severity=highest_severity,
+                     findings=findings, indicators=indicators, details=details, warnings=warnings)
+    return fit(result, MAX_RESULT_BYTES, ("connections", "dns", "http"), ("indicators",))
 
 
 def _result(status: str, verdict: str, **fields: Any) -> Dict[str, Any]:

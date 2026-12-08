@@ -59,3 +59,10 @@ def get_job(job_id: str, _user: dict = Depends(require_analyst)):
 @router.get("/jobs/{job_id}/result")
 def get_job_result(job_id: str, _user: dict = Depends(require_analyst)):
     return jobs.get_result(job_id)
+
+
+@router.get("/jobs/{job_id}/disk-entries")
+def list_disk_entries(job_id: str, _user: dict = Depends(require_analyst), bounds: tuple = Depends(page_params)):
+    """The files found in a disk image, in the order they were read."""
+    total, items = jobs.list_disk_entries(job_id, *bounds)
+    return page(total, items, bounds)

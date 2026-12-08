@@ -19,6 +19,7 @@ AUTOMATIC_MODULE = {"file": "static", "pcap": "network", "disk_image": "disk"}
 REGISTRY = {
     "static": "backend.analyzers.static:StaticAnalyzer",
     "network": "backend.analyzers.network:NetworkAnalyzer",
+    "disk": "backend.analyzers.disk:DiskAnalyzer",
 }
 
 
