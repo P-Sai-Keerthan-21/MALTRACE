@@ -98,12 +98,18 @@ class Settings(BaseSettings):
     DEFAULT_ANALYST_USERNAME: str = "analyst"
     DEFAULT_ANALYST_PASSWORD: Optional[SecretStr] = None
 
-    # Future Dynamic Sandbox Placeholders (Milestone 2)
+    # Dynamic analysis in a CAPE sandbox (off unless enabled and an address is set)
     SANDBOX_ENABLED: bool = False
     SANDBOX_PROVIDER: str = "cape"
     SANDBOX_API_URL: str = ""
     SANDBOX_API_KEY: SecretStr = Field(default_factory=lambda: SecretStr(""))
-    SANDBOX_TIMEOUT_SECONDS: int = 120
+    SANDBOX_TIMEOUT_SECONDS: int = Field(default=120, ge=1)          # how long the sample runs
+    SANDBOX_MAX_WAIT_SECONDS: int = Field(default=1800, ge=1)        # how long a job waits for the report
+    SANDBOX_MAX_FILE_BYTES: int = Field(default=100 * 1024 * 1024, ge=1)
+    # Always sent with a submission: without one CAPE may choose an outbound route by itself
+    SANDBOX_NETWORK_ROUTE: str = Field(default="none", pattern=r"^[A-Za-z0-9_.:-]{1,64}$")
+    SANDBOX_VERIFY_TLS: bool = True
+    SANDBOX_CA_BUNDLE: str = ""
 
     # Internal flags (never serialized or logged)
     _ephemeral_jwt_secret: bool = PrivateAttr(default=False)
@@ -120,6 +126,10 @@ class Settings(BaseSettings):
     def validate_security_configuration(self) -> "Settings":
         env = self.ENVIRONMENT.strip().lower()
         is_prod = env == "production"
+
+        if is_prod and not self.SANDBOX_VERIFY_TLS:
+            raise ValueError("PRODUCTION SECURITY ERROR: SANDBOX_VERIFY_TLS cannot be turned off; "
+                             "set SANDBOX_CA_BUNDLE for a private certificate authority.")
 
         # 1. Validate JWT_SECRET_KEY
         raw_jwt = self.JWT_SECRET_KEY.get_secret_value().strip() if self.JWT_SECRET_KEY else ""

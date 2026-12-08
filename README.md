@@ -174,7 +174,7 @@ npm run dev
 | **JSON Forensic Report Export** | **FUNCTIONAL** | Full static report downloadable as structured JSON |
 | **Network Capture Analysis** | **FUNCTIONAL (API only)** | PCAP/PCAPNG connections, DNS and HTTP metadata, indicators and heuristic findings; no dashboard view yet |
 | **Disk Image Forensics** | **FUNCTIONAL on Linux (API only)** | RAW images (`.dd`, `.img`, `.raw`): partitions, file listing, per-file static analysis, indicators; needs `pytsk3`, which Windows Smart App Control blocks; no dashboard view yet |
-| **Dynamic Sandbox Analysis** | **ROADMAP (M2)** | KVM/QEMU guest execution, kernel hooking, and live network capture |
+| **Dynamic Sandbox Analysis** | **API only; needs your own CAPEv2 server; not yet tried against a real one** | Submits a file to CAPE after explicit confirmation and imports processes, file and registry changes, network activity, signatures and family detections; set the `SANDBOX_*` variables in `.env`; the dashboard view is still a placeholder |
 | **Threat Intelligence & STIX/TAXII** | **ROADMAP (M3)** | OASIS STIX 2.1 object generation and TAXII 2.1 intelligence sharing |
 
 ---

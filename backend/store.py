@@ -173,14 +173,16 @@ def create_job(conn: sqlite3.Connection, submission_id: str, module: str, user: 
     return job_id
 
 
-_CLAIM = """
+_CLAIM_TEMPLATE = """
 UPDATE analysis_jobs SET status = 'running', started_at = :now, stage = 'starting'
 WHERE id = (SELECT id FROM analysis_jobs
-            WHERE status = 'queued' AND module IN ('static', 'network', 'disk')
+            WHERE status = 'queued' AND {modules}
             ORDER BY created_at, id LIMIT 1)
   AND status = 'queued'
 RETURNING id
 """
+_CLAIM = _CLAIM_TEMPLATE.format(modules="module IN ('static', 'network', 'disk')")
+_CLAIM_SANDBOX = _CLAIM_TEMPLATE.format(modules="module = 'dynamic'")
 
 _JOB_SELECT = (
     "SELECT j.*, s.evidence_id, s.case_id, s.original_name, s.kind, e.sha256, e.size_bytes, "
@@ -213,6 +215,22 @@ def list_job_rows(conn: sqlite3.Connection, filters: Dict[str, Optional[str]], l
 def claim_job(conn: sqlite3.Connection) -> Optional[str]:
     rows = conn.execute(_CLAIM, {"now": utc_now_iso()}).fetchall()
     return rows[0][0] if rows else None
+
+
+def claim_sandbox_job(conn: sqlite3.Connection) -> Optional[str]:
+    """Sandbox jobs are taken by the sandbox poller, never by the local workers."""
+    rows = conn.execute(_CLAIM_SANDBOX, {"now": utc_now_iso()}).fetchall()
+    return rows[0][0] if rows else None
+
+
+def list_submitted_sandbox_jobs(conn: sqlite3.Connection) -> List[str]:
+    return [row[0] for row in conn.execute(
+        "SELECT id FROM analysis_jobs WHERE status = 'running' AND module = 'dynamic' "
+        "AND external_ref IS NOT NULL ORDER BY started_at, id")]
+
+
+def set_external_ref(conn: sqlite3.Connection, job_id: str, reference: str) -> None:
+    conn.execute("UPDATE analysis_jobs SET external_ref = ? WHERE id = ?", (reference, job_id))
 
 
 def get_submission(conn: sqlite3.Connection, submission_id: str) -> Optional[Dict[str, Any]]:

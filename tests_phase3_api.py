@@ -164,7 +164,8 @@ def test_modules_say_what_is_available(api):
 
     assert modules["static"]["available"] is True and modules["network"]["available"] is True
     assert set(modules) == {"static", "network", "disk", "dynamic"}
-    assert modules["dynamic"] == {"name": "dynamic", "available": False, "reason": "Not implemented yet."}
+    assert modules["dynamic"] == {"name": "dynamic", "available": False,
+                                  "reason": "No sandbox is configured on this server."}
 
 
 def test_job_requests_over_http(api):

@@ -51,7 +51,7 @@ from .auth import (
 )
 from .rate_limit import rate_limiter, get_client_ip
 from .logging_config import logger
-from . import audit, jobs
+from . import audit, jobs, sandbox
 from .errors import PlatformError
 from .routers import audit as audit_routes, cases, evidence as evidence_routes, jobs as job_routes
 from .upload_guard import UploadGuard
@@ -66,7 +66,7 @@ seed_default_users()
 async def lifespan(_app: FastAPI):
     """Run queued analysis jobs while the server is up (one server process)."""
     jobs.recover()
-    dispatcher = jobs.Dispatcher(settings.JOB_WORKERS)
+    dispatcher = jobs.Dispatcher(settings.JOB_WORKERS, poller=sandbox.step, interval=sandbox.POLL_SECONDS)
     dispatcher.start()
     try:
         yield

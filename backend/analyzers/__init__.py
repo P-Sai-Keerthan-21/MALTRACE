@@ -5,7 +5,8 @@ have ``run(path, declared_name, options)`` returning a ModuleResult dict (see
 docs/INTEGRATION_ARCHITECTURE.md, section 5).
 
 Nothing in this package may import ``backend.config`` or the database: worker processes
-load it with a minimal environment.
+load it with a minimal environment. Whether a module can run on this server is answered by
+``backend.modules``, which also knows the configuration.
 """
 import importlib
 from typing import Optional, Tuple
@@ -20,6 +21,7 @@ REGISTRY = {
     "static": "backend.analyzers.static:StaticAnalyzer",
     "network": "backend.analyzers.network:NetworkAnalyzer",
     "disk": "backend.analyzers.disk:DiskAnalyzer",
+    "dynamic": "backend.analyzers.dynamic:DynamicAnalyzer",     # reads sandbox reports
 }
 
 

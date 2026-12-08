@@ -36,14 +36,23 @@ def validate(result: Any, module: str) -> Dict[str, Any]:
     return cleaned
 
 
+def shown(text: Any, limit: int = 1024) -> str:
+    """Untrusted text for display: control and direction-override characters become escapes."""
+    return "".join(c if c.isprintable() else f"\\u{ord(c):04x}" for c in str(text)[:limit])
+
+
 def fit(result: Dict[str, Any], limit: int, detail_keys: Tuple[str, ...],
-        top_keys: Tuple[str, ...]) -> Dict[str, Any]:
-    """Shorten the longest of the named lists until the result is small enough to return and store."""
+        top_keys: Tuple[str, ...], nested=()) -> Dict[str, Any]:
+    """Shorten the longest of the named lists until the result is small enough to return and store.
+
+    ``nested`` names further lists as (dictionary inside the result, key) pairs.
+    """
     if len(json.dumps(result)) <= limit:
         return result
     result["status"] = "partial" if result["status"] == "success" else result["status"]
     result["warnings"].append("The result was too large to keep everything; some entries were left out.")
     lists = [(result["details"], key) for key in detail_keys] + [(result, key) for key in top_keys]
+    lists += list(nested)
     while len(json.dumps(result)) > limit:
         holder, key = max(lists, key=lambda item: len(json.dumps(item[0][item[1]])))
         if not holder[key]:

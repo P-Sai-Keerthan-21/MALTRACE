@@ -1,7 +1,7 @@
 # MALTRACE Integration Architecture (Phase 2)
 
 **Date:** 2026-12-08  
-**Status:** Approved design, being implemented. Phase 3 steps 1 (evidence, jobs, audit), 2 (network) and 3 (disk) are done; section 20 lists what exists and where it differs.  
+**Status:** Approved design, being implemented. Phase 3 steps 1 (evidence, jobs, audit), 2 (network), 3 (disk) and 4 (dynamic) are done; section 20 lists what exists and where it differs.  
 **Builds on:** [INTEGRATION_AUDIT.md](INTEGRATION_AUDIT.md), approved with its recommendations (no CAPE server assumed, host-monitoring features dropped, `pytsk3` disk module only, 1 GB disk image limit, `dpkt` and `pytsk3` may be installed in Phase 3).
 
 ---
@@ -530,3 +530,30 @@ New modules: `backend/errors.py`, `audit.py`, `upload_guard.py`, `routers/`.
 - Tested with generated FAT16 and ext4 images (MBR, GPT and no partition table), not with an NTFS image or a real seized disk.
 - Analysing a large image needs up to 1 GB of free space in the data directory while it runs.
 - `disk_main.py`, the contributed command-line tool, keeps extracted files in `static_analysis_engine/output/` unless run with `--cleanup`. The server does not use it.
+
+### Phase 3 step 4: dynamic analysis
+
+**Implemented:** `backend/analyzers/dynamic/` (CAPE client and report reader), `backend/sandbox.py` (submission and polling), `backend/modules.py` (what can run on this server) and `confirm_execution` on `POST /api/jobs`. This replaces step 1's notes that dynamic, `confirm_execution` and the poller do not exist. The contributed dynamic code was not used: it was rewritten, and its behaviour hints and host process and file monitors were dropped as agreed.
+
+**Not tested against a real CAPE.** There is no CAPE server. Endpoint names, form fields, task states and report keys were checked against the CAPEv2 source and documentation on 2026-12-08, and tests use a stand-in that answers the same way, over a mocked transport and over real HTTPS. A real instance can still differ: its `api.conf` can disable calls or require report permissions, and community signatures can use other severity values.
+
+**Differences from sections 8.4 and 16:**
+
+| Design | Built |
+| :--- | :--- |
+| Task status | Read from `tasks/view`, which also follows a task CAPE has recovered under another ID |
+| Failure states | Include `failed_reporting`, which the contribution missed |
+| Verdict | As designed (severity 3 or higher counts as high). If no process ran and nothing was detected it is `not_assessed`, not `no_detections` |
+| Report reading | In a limited child process, like captures and images. All reports of one job: 200 MB at most. At most 25 tasks per job |
+| (not stated) | Private and local addresses and names, guest machine names, signature raw data and CAPE's version are left out of results |
+| (not stated) | A failed or interrupted submission is never sent again. Errors while waiting are retried until `SANDBOX_MAX_WAIT_SECONDS` |
+| (not stated) | The CAPE client ignores proxy settings in the environment and follows no redirects, so the token only goes to the configured address |
+
+**Known limits:**
+
+- `SANDBOX_API_URL` may use `http`, which sends the token and samples unencrypted. Use it only on a trusted link.
+- With `QUARANTINE_RETAIN_SAMPLES=false` the file is deleted when its automatic analysis finishes, usually before dynamic analysis can be requested.
+- One thread submits and polls: a slow sandbox delays other dynamic jobs, not local ones.
+- Cancelling a job, and deleting the task or sample on the CAPE host, are not implemented.
+- Screenshots, memory dumps, the capture CAPE records and API call arguments are not imported.
+- The dashboard has no view for dynamic analysis yet (Phase 5).

@@ -10,9 +10,9 @@ import sqlite3
 import stat
 import sys
 import threading
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from . import analyzers, config, database, evidence, services, store, worker
+from . import analyzers, config, database, evidence, modules, services, store, worker
 from .analyzers import result as module_result
 from .analyzers.static import to_module_result
 from .config import settings
@@ -21,11 +21,19 @@ from .errors import Conflict, InvalidRequest, NotFound, TooLarge
 from .logging_config import logger
 
 _wake = threading.Event()
+_wake_poller = threading.Event()
+_stopping = threading.Event()
+
+
+def stopping() -> bool:
+    """Whether the server is shutting down: child processes are being killed."""
+    return _stopping.is_set()
 
 
 def notify() -> None:
-    """Tell idle worker threads that something was queued."""
+    """Tell idle threads that something was queued."""
     _wake.set()
+    _wake_poller.set()
 
 
 # ----------------------------------------------------------------------- reading
@@ -86,21 +94,25 @@ def list_disk_entries(job_id: str, limit: int, offset: int) -> Tuple[int, List[D
 # ---------------------------------------------------------------------- queueing
 
 def request_job(submission_id: str, module: str, user: Dict[str, Any],
-                options: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+                options: Optional[Dict[str, Any]] = None, confirm_execution: bool = False) -> Dict[str, Any]:
     if module not in analyzers.MODULES:
         raise InvalidRequest(f"module must be one of: {', '.join(analyzers.MODULES)}.")
-    available, reason = analyzers.availability(module)
+    available, reason = modules.availability(module)
     if not available:
         raise Conflict(f"The {module} module is not available: {reason}")
+    if module == "dynamic" and confirm_execution is not True:
+        raise InvalidRequest("Dynamic analysis runs the file in the sandbox. Send confirm_execution: true.")
 
     with evidence.storage_lock:
         with db_session() as conn:
             submission = store.get_submission(conn, submission_id)
         if not submission:
             raise NotFound("Submission not found.")
+        if module == "dynamic" and submission["kind"] != "file":
+            raise InvalidRequest("Dynamic analysis accepts ordinary files only.")
         limit = {"static": settings.MAX_UPLOAD_SIZE_BYTES, "network": settings.MAX_PCAP_SIZE_BYTES,
-                 "disk": settings.MAX_DISK_IMAGE_SIZE_BYTES}.get(module)
-        if limit is not None and submission["size_bytes"] > limit:
+                 "disk": settings.MAX_DISK_IMAGE_SIZE_BYTES, "dynamic": settings.SANDBOX_MAX_FILE_BYTES}[module]
+        if submission["size_bytes"] > limit:
             raise TooLarge(f"This file is larger than {module} analysis accepts.")
         if evidence.locate(submission["evidence_id"]) is None:
             raise Conflict("The file for this evidence is no longer stored.")
@@ -120,13 +132,13 @@ def claim_next() -> Optional[str]:
         return store.claim_job(conn)
 
 
-def _fail(job_id: str, message: str) -> None:
+def fail_job(job_id: str, message: str) -> None:
     with db_session() as conn:
         store.finish_job(conn, job_id, "failed", message)
     logger.warning("Job %s failed: %s", job_id[:8], message)
 
 
-def _remove_tree(path) -> None:
+def remove_tree(path) -> None:
     def make_writable(function, target, _error):
         try:
             os.chmod(target, stat.S_IWRITE | stat.S_IREAD)
@@ -177,23 +189,27 @@ def _run_child(job: Dict[str, Any], path) -> None:
                                   work_dir.resolve(), timeout, settings.WORKER_MEMORY_LIMIT_MB)
         result = module_result.validate(raw, module)
     except worker.WorkerError as exc:
-        _fail(job["id"], str(exc))
+        fail_job(job["id"], str(exc))
         return
     except module_result.InvalidResult as exc:
         logger.error("Job %s: invalid %s result: %s", job["id"][:8], module, exc)
-        _fail(job["id"], "The analyzer returned an invalid result.")
+        fail_job(job["id"], "The analyzer returned an invalid result.")
         return
     finally:
-        _remove_tree(work_dir)
+        remove_tree(work_dir)
+    save_module_result(job["id"], result)
 
+
+def save_module_result(job_id: str, result: Dict[str, Any]) -> None:
+    """Store a validated ModuleResult and finish its job."""
     status = {"success": "success", "partial": "partial", "error": "failed"}[result["status"]]
     # A disk image's file listing is too long to keep in the result: it is stored and paged on its own
-    entries = result["details"].pop("entries", []) if module == "disk" else []
+    entries = result["details"].pop("entries", []) if result["module"] == "disk" else []
     with db_session() as conn:
-        store.save_result(conn, job["id"], result)
-        store.write_disk_entries(conn, job["id"], entries)
-        store.write_findings(conn, job["id"], result)
-        store.finish_job(conn, job["id"], status,
+        store.save_result(conn, job_id, result)
+        store.write_disk_entries(conn, job_id, entries)
+        store.write_findings(conn, job_id, result)
+        store.finish_job(conn, job_id, status,
                          "The analyzer could not process this evidence." if status == "failed" else None)
 
 
@@ -207,7 +223,7 @@ def run_job(job_id: str) -> None:
         logger.info("Job %s started: module=%s", job_id[:8], job["module"])
         path = evidence.locate(evidence_id)
         if path is None:
-            _fail(job_id, "The file for this evidence is not available.")
+            fail_job(job_id, "The file for this evidence is not available.")
             return
         with db_session() as conn:
             store.set_stage(conn, job_id, "analyzing")
@@ -215,7 +231,7 @@ def run_job(job_id: str) -> None:
         logger.info("Job %s finished", job_id[:8])
     except Exception as exc:
         logger.error("Job %s: unexpected %s", job_id[:8], type(exc).__name__)
-        _fail(job_id, "Analysis failed.")
+        fail_job(job_id, "Analysis failed.")
     finally:
         if evidence_id:
             evidence.release_if_not_retained(evidence_id)
@@ -237,19 +253,26 @@ def recover() -> int:
     with db_session() as conn:
         failed = store.fail_interrupted_jobs(conn, "Interrupted by a server restart.")
     for name in ("jobs", "incoming"):
-        _remove_tree(config.WORK_DIR / name)
+        remove_tree(config.WORK_DIR / name)
     if failed:
         logger.warning("Marked %d interrupted jobs as failed", failed)
     return failed
 
 
 class Dispatcher:
-    """Worker threads that take queued jobs while the server runs."""
+    """Worker threads that take queued jobs while the server runs.
 
-    def __init__(self, workers: int) -> None:
+    ``poller`` (the sandbox's ``step``) is called by one more thread, after each request and
+    every ``interval`` seconds.
+    """
+
+    def __init__(self, workers: int, poller: Optional[Callable[[], None]] = None, interval: float = 10.0) -> None:
         self._stop = threading.Event()
         self._threads = [threading.Thread(target=self._loop, name=f"job-worker-{i}", daemon=True)
                          for i in range(workers)]
+        if poller:
+            self._threads.append(threading.Thread(target=self._poll, args=(poller, interval),
+                                                  name="sandbox-poller", daemon=True))
 
     def start(self) -> None:
         for thread in self._threads:
@@ -269,9 +292,22 @@ class Dispatcher:
                 _wake.wait(1.0)
                 _wake.clear()
 
+    def _poll(self, poller: Callable[[], None], interval: float) -> None:
+        while not self._stop.is_set():
+            _wake_poller.clear()
+            try:
+                poller()
+            except Exception as exc:                    # this thread must outlive any error
+                logger.error("Sandbox polling failed: %s", type(exc).__name__)
+            _wake_poller.wait(interval)
+
     def stop(self, timeout: float = 30.0) -> None:
-        """Stop taking jobs and end worker processes. Interrupted jobs are marked failed."""
+        """Stop taking jobs and end worker processes.
+
+        Interrupted local jobs are marked failed; submitted sandbox jobs are resumed by the next server.
+        """
         self._stop.set()
+        _stopping.set()
         notify()
         waited = 0.0
         for thread in self._threads:
@@ -279,3 +315,4 @@ class Dispatcher:
                 worker.terminate_all()      # repeated: a thread may have been about to start one
                 thread.join(0.2)
                 waited += 0.2
+        _stopping.clear()

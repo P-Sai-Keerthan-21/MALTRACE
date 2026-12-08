@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 from typing import Any, BinaryIO, Dict, List, Optional, Tuple
 
-from . import analyzers, config, services, store
+from . import analyzers, config, modules, services, store
 from .config import settings
 from .database import db_session
 from .errors import Conflict, InvalidRequest, NotFound, TooLarge
@@ -104,7 +104,7 @@ def ingest(source: BinaryIO, filename: str, user: Dict[str, Any],
                         raise NotFound("Case not found.")
             relative = _store(incoming, received["sha256"])
             module = analyzers.AUTOMATIC_MODULE[received["kind"]]
-            available, reason = analyzers.availability(module)
+            available, reason = modules.availability(module)
 
             with db_session() as conn:
                 case_id = case_id or store.create_case(conn, name[:200], None, user)

@@ -13,11 +13,10 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from .result import SCHEMA_VERSION, SEVERITIES, VERDICTS, fit
+from .result import SCHEMA_VERSION, SEVERITIES, VERDICTS, fit, shown as _shown
 from .static import IOC_KEYS
 
 MAX_RESULT_BYTES = 15 * 1024 * 1024           # below what the worker process may return
-MAX_TEXT_LENGTH = 1024
 _LISTED = 50
 _MAX_SUSPICIOUS_FILES = 500
 _MAX_YARA_MATCHES = 5000
@@ -100,11 +99,6 @@ def _without(value: Any, private: List[Tuple[str, str]]) -> Any:
 
 
 # ------------------------------------------------------------------- mapping
-
-def _shown(text: Any) -> str:
-    """Names inside an image are untrusted: show control and direction-override characters as escapes."""
-    return "".join(c if c.isprintable() else f"\\u{ord(c):04x}" for c in str(text)[:MAX_TEXT_LENGTH])
-
 
 def _label(partition: Any, path: str) -> str:
     return f"partition_{partition}:{_shown(path)}"

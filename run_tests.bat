@@ -25,7 +25,7 @@ if %ERRORLEVEL% NEQ 0 (
 echo.
 echo [2/2] Running Static Analysis, Security, Perf ^& Integration Tests (Pytest)...
 echo -------------------------------------------------------------------------------
-%PYTHON_EXE% -m pytest "static_analysis_engine\tests" "tests_phase1_hardening.py" "tests_phase1_1_fixes.py" "tests_phase2_performance_ui.py" "tests_phase4_migrations.py" "tests_phase3_core.py" "tests_phase3_api.py" "tests_phase3_network.py" "tests_phase3_disk.py"
+%PYTHON_EXE% -m pytest "static_analysis_engine\tests" "tests_phase1_hardening.py" "tests_phase1_1_fixes.py" "tests_phase2_performance_ui.py" "tests_phase4_migrations.py" "tests_phase3_core.py" "tests_phase3_api.py" "tests_phase3_network.py" "tests_phase3_disk.py" "tests_phase3_dynamic.py"
 if %ERRORLEVEL% NEQ 0 (
     echo [FAIL] Pytest suites failed!
     pause
