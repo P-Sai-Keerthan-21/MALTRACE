@@ -1,5 +1,6 @@
 import os
 import uuid
+from contextlib import asynccontextmanager
 from typing import Optional
 
 from fastapi import FastAPI, UploadFile, File, HTTPException, Response, Depends, Request, status
@@ -50,17 +51,38 @@ from .auth import (
 )
 from .rate_limit import rate_limiter, get_client_ip
 from .logging_config import logger
+from . import audit, jobs
+from .errors import PlatformError
+from .routers import audit as audit_routes, cases, evidence as evidence_routes, jobs as job_routes
+from .upload_guard import UploadGuard
 
 
 # Initialize DB and bootstrap default accounts on startup
 init_db()
 seed_default_users()
 
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Run queued analysis jobs while the server is up (one server process)."""
+    jobs.recover()
+    dispatcher = jobs.Dispatcher(settings.JOB_WORKERS)
+    dispatcher.start()
+    try:
+        yield
+    finally:
+        await run_in_threadpool(dispatcher.stop)
+
+
 app = FastAPI(
     title=PLATFORM_NAME,
     version=PLATFORM_VERSION,
     description="Automated Malware Analysis & Threat Intelligence Platform API",
+    lifespan=lifespan,
 )
+
+# Added before CORS so that CORS headers are also put on the guard's refusals
+app.add_middleware(UploadGuard)
 
 # Strict CORS configuration (no wildcard)
 app.add_middleware(
@@ -70,6 +92,11 @@ app.add_middleware(
     allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],
 )
+
+
+@app.exception_handler(PlatformError)
+async def platform_error_handler(_request: Request, exc: PlatformError):
+    return JSONResponse(status_code=exc.status_code, content={"detail": str(exc)})
 
 
 @app.exception_handler(Exception)
@@ -139,6 +166,7 @@ def login(payload: LoginRequest, request: Request):
 
     user = authenticate_user(payload.username, payload.password)
     if not user:
+        audit.record("login", {"username": payload.username}, "failure", request)
         logger.warning("Failed login attempt for username=%s ip=%s", payload.username, client_ip)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -147,6 +175,7 @@ def login(payload: LoginRequest, request: Request):
         )
 
     token, expires_in = create_access_token(user["id"], user["username"], user["role"])
+    audit.record("login", user, request=request)
     logger.info("User logged in: username=%s role=%s", user["username"], user["role"])
     return {
         "access_token": token,
@@ -169,7 +198,7 @@ def list_all_users(_admin: dict = Depends(require_admin)):
 
 
 @app.post("/api/auth/users", status_code=status.HTTP_201_CREATED)
-def register_user(payload: CreateUserRequest, _admin: dict = Depends(require_admin)):
+def register_user(payload: CreateUserRequest, request: Request, admin: dict = Depends(require_admin)):
     """Create a new analyst or administrator account (admin only)."""
     if payload.role not in VALID_ROLES:
         raise HTTPException(status_code=400, detail="Role must be 'analyst' or 'admin'.")
@@ -187,6 +216,8 @@ def register_user(payload: CreateUserRequest, _admin: dict = Depends(require_adm
         password_hash=pw_hash,
         role=payload.role,
     )
+    audit.record("user_created", admin, request=request, object_type="user", object_id=created["id"],
+                 details={"username": created["username"], "role": created["role"]})
     logger.info("Admin created new user: username=%s role=%s", created["username"], created["role"])
     return created
 
@@ -201,6 +232,16 @@ def get_dashboard_stats(_user: dict = Depends(require_analyst)):
     except Exception as exc:
         logger.error("Failed to retrieve stats: %s", type(exc).__name__)
         raise HTTPException(status_code=500, detail="Failed to retrieve investigation statistics.")
+
+
+async def _audit_analysis(user: dict, request: Request, file_name: str, report: Optional[dict] = None) -> None:
+    """Without a report the analysis failed."""
+    report = report or {}
+    await run_in_threadpool(
+        audit.record, "evidence_uploaded", user, "success" if report else "failure", request, "investigation",
+        report.get("analysis_id"),
+        {"file_name": file_name, "sha256": (report.get("hashes") or {}).get("sha256"), "kind": "file"},
+    )
 
 
 @app.post("/api/analyze")
@@ -235,8 +276,10 @@ async def analyze_file_endpoint(
             safe_filename,
             current_user.get("username"),
         )
+        await _audit_analysis(current_user, request, safe_filename, report)
         return JSONResponse(status_code=200, content=report)
     except Exception:
+        await _audit_analysis(current_user, request, safe_filename)
         raise HTTPException(status_code=500, detail="Static analysis failed to process the sample.")
 
 
@@ -282,8 +325,10 @@ async def analyze_bundled_sample(
             safe_name,
             current_user.get("username"),
         )
+        await _audit_analysis(current_user, request, base_name, report)
         return JSONResponse(status_code=200, content=report)
     except Exception:
+        await _audit_analysis(current_user, request, base_name)
         raise HTTPException(status_code=500, detail="Static analysis failed on bundled sample.")
 
 
@@ -352,7 +397,7 @@ def get_analysis_strings(
 
 
 @app.delete("/api/analyses/{analysis_id}")
-def delete_analysis(analysis_id: str, current_user: dict = Depends(require_admin)):
+def delete_analysis(analysis_id: str, request: Request, current_user: dict = Depends(require_admin)):
     """Deletes an investigation record and its associated quarantine artifact (admin only)."""
     record = get_investigation_by_id(analysis_id)
     if not record:
@@ -380,6 +425,8 @@ def delete_analysis(analysis_id: str, current_user: dict = Depends(require_admin
         cleanup_res = delete_quarantined_sample(quarantine_ref)
         quarantine_status = cleanup_res["status"]
 
+    audit.record("investigation_deleted", current_user, request=request, object_type="investigation",
+                 object_id=analysis_id, details={"quarantine_cleanup": quarantine_status})
     logger.info(
         "Investigation deleted: id=%s by admin=%s quarantine_cleanup=%s",
         analysis_id[:8],
@@ -394,7 +441,7 @@ def delete_analysis(analysis_id: str, current_user: dict = Depends(require_admin
 
 
 @app.get("/api/analyses/{analysis_id}/export")
-def export_analysis_json(analysis_id: str, _user: dict = Depends(require_analyst)):
+def export_analysis_json(analysis_id: str, request: Request, user: dict = Depends(require_analyst)):
     """Downloads the full static analysis report as a formatted JSON document."""
     record = get_investigation_by_id(analysis_id)
     if not record:
@@ -403,6 +450,7 @@ def export_analysis_json(analysis_id: str, _user: dict = Depends(require_analyst
     report = hydrate_report_strings(analysis_id, record.get("report"))
     safe_name = sanitize_filename(record.get("filename", "sample"))
     safe_download_name = f"static_analysis_{safe_name}_{analysis_id[:8]}.json"
+    audit.record("analysis_exported", user, request=request, object_type="investigation", object_id=analysis_id)
 
     return Response(
         content=JSONResponse(content=report).body,
@@ -413,13 +461,20 @@ def export_analysis_json(analysis_id: str, _user: dict = Depends(require_analyst
 
 @app.post("/api/quarantine/cleanup")
 def trigger_quarantine_cleanup(
+    request: Request,
     max_age_hours: Optional[int] = None,
     current_user: dict = Depends(require_admin),
 ):
     """Purges expired quarantined artifacts older than retention policy (admin only)."""
     result = cleanup_expired_quarantine(max_age_hours=max_age_hours)
+    audit.record("quarantine_cleanup", current_user, request=request,
+                 details={"max_age_hours": max_age_hours, **result})
     logger.info("Manual quarantine cleanup triggered by %s", current_user["username"])
     return {"status": "success", **result}
+
+
+for router in (cases.router, evidence_routes.router, job_routes.router, audit_routes.router):
+    app.include_router(router)
 
 
 # Serve frontend if built

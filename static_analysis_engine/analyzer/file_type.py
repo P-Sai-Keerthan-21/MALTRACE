@@ -32,7 +32,7 @@ def _classify_zip(path: Path) -> str:
     return "apk" if has_manifest and has_dex else "zip"
 
 
-def detect_file_type(path, size: int) -> dict:
+def detect_file_type(path, size: int, declared_name: str = None) -> dict:
     path = Path(path)
     detected = "unknown"
     with open(path, "rb") as fh:
@@ -52,7 +52,7 @@ def detect_file_type(path, size: int) -> dict:
         elif head[:4] in (b"PK\x03\x04", b"PK\x05\x06"):
             detected = _classify_zip(path)
 
-    ext = path.suffix.lower()
+    ext = Path(declared_name or path.name).suffix.lower()
     expected = _EXTENSION_TO_TYPE.get(ext)
     mismatch = False
     if expected is not None:

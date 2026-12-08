@@ -1,7 +1,7 @@
 # MALTRACE Integration Architecture (Phase 2)
 
 **Date:** 2026-12-08  
-**Status:** Design for review. Nothing described here is implemented yet.  
+**Status:** Approved design, being implemented. Phase 3 step 1 (evidence, jobs, audit) is done; section 20 lists what exists and where it differs.  
 **Builds on:** [INTEGRATION_AUDIT.md](INTEGRATION_AUDIT.md), approved with its recommendations (no CAPE server assumed, host-monitoring features dropped, `pytsk3` disk module only, 1 GB disk image limit, `dpkt` and `pytsk3` may be installed in Phase 3).
 
 ---
@@ -181,7 +181,7 @@ The server starts `python -m backend.worker` with the module, input path, a priv
 | Output | Result size capped; stderr logged on the server only |
 | Cleanup | Work directory removed after the job and swept at startup |
 
-To verify in implementation: that killing the virtual-environment launcher on Windows also ends the underlying interpreter.
+Tested on Windows: killing the virtual-environment launcher also ends the underlying interpreter.
 
 Static jobs run in a dispatcher thread, as static analysis does today, with the engine's own limits. Both memory and time limits above apply to child processes only.
 
@@ -203,7 +203,7 @@ Static jobs run in a dispatcher thread, as static analysis does today, with the 
 
 ### 8.1 Static (existing, one fix)
 
-`run_static_analysis` gains `manage_file` (default `True`, today's behaviour). Jobs pass `False` so it cannot delete shared evidence.
+Jobs call `analyze_sample`, which only reads the file. `run_static_analysis`, used by the original routes, keeps today's deletion behaviour.
 
 **Existing defect found during design:** uploads are analysed under their `<name>.quarantine` path, so the engine sees `.quarantine` as the extension and **never reports an extension mismatch for uploaded files**. Reproduced: an executable named `invoice.pdf` is flagged, but not once stored as `invoice.pdf.quarantine`. Proposed fix: `analyze_file(path, config, declared_name=None)` and pass the original name. New analyses can then report a mismatch they previously missed; stored results are not changed.
 
@@ -453,3 +453,35 @@ These were made in this design and were not part of the audit approval:
 6. Evidence is removed only by an administrator.
 7. Capture upload limit of 200 MB.
 8. Files extracted from disk images are deleted after analysis.
+
+---
+
+## 20. Implementation notes
+
+### Phase 3 step 1: evidence, jobs and audit
+
+**Implemented:** `GET /api/modules`, `/api/cases`, `/api/evidence`, `/api/jobs` (with `/{id}/result`) and `/api/audit`; the job dispatcher and limited worker processes; evidence links from the original analysis routes. Only the static module can run. Network, disk and dynamic report "Not implemented yet", and their uploads are stored without a job.
+
+**Not yet:** disk entry, IOC and report routes; the case assessment; `confirm_execution` (arrives with dynamic); the sandbox poller.
+
+**Differences from the design above:**
+
+| Design | Built |
+| :--- | :--- |
+| `manage_file` flag | Jobs call `analyze_sample` instead |
+| Upload middleware enforces the size limit | It also refuses a missing or invalid token before the body is read |
+| Purge removes the stored file | It also removes quarantine copies of the same content |
+| Rate limiter ignores `X-Forwarded-For` unless trusted | `run_server.py` also turns off uvicorn's own handling of it, which applies to connections from 127.0.0.1. If uvicorn is started by hand, pass `--no-proxy-headers` |
+| Original routes record a static job | In the same transaction as the history entry. If linking fails, the history entry is still saved and linked at the next start |
+
+New modules: `backend/errors.py`, `audit.py`, `upload_guard.py`, `routers/`.
+
+**Audit actions:** `login`, `user_created`, `case_created`, `case_deleted`, `evidence_uploaded`, `job_requested`, `analysis_exported`, `investigation_deleted`, `evidence_purged`, `quarantine_cleanup`. Requests refused with 401 or 403 are not recorded.
+
+**Known limits:**
+
+- One server process: the job queue and storage lock are not shared between processes.
+- The worker memory limit has not been tested on Linux or macOS.
+- The upload rate limit applies after the file has been received.
+- After refusing an oversized upload that declared no length, the server answers 413 and discards whatever the client keeps sending.
+- `POST /api/analyze` still reads the body before checking the token (unchanged from before).

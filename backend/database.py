@@ -1,6 +1,6 @@
 import sqlite3
 import json
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from typing import Dict, Any, List, Optional, Iterator
 from datetime import datetime, timezone
 from . import migrations
@@ -152,15 +152,18 @@ def _extract_normalized_strings(investigation_id: str, report: Any) -> tuple[Any
     return compact_report, rows
 
 
-def save_investigation(record: Dict[str, Any]) -> str:
-    """Persist or update an investigation record and normalized strings atomically."""
+def save_investigation(record: Dict[str, Any], conn: Optional[sqlite3.Connection] = None) -> str:
+    """Persist or update an investigation record and normalized strings atomically.
+
+    Pass ``conn`` to make this part of a larger transaction.
+    """
     inv_id = record["id"]
     compact_report, string_rows = _extract_normalized_strings(inv_id, record["report"])
     report_payload = (
         json.dumps(compact_report) if isinstance(compact_report, dict) else compact_report
     )
 
-    with db_session() as conn:
+    with (nullcontext(conn) if conn else db_session()) as conn:
         cursor = conn.cursor()
         # Upsert, not INSERT OR REPLACE: replacing deletes the row, which cascades to
         # the job, results and matches that reference this investigation.

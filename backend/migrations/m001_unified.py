@@ -248,16 +248,36 @@ JOIN backfill_ids b ON b.id = i.id,
 WHERE m.type = 'object';
 
 CREATE TEMP TABLE backfill_iocs AS
-SELECT i.id AS job_id,
+WITH blocks (job_id, created_at, iocs) AS (
+    -- indicators of the file itself
+    SELECT i.id, i.created_at,
+           CASE WHEN json_valid(i.report_json) THEN
+                CASE WHEN json_type(i.report_json, '$.strings.iocs') = 'object'
+                     THEN json_extract(i.report_json, '$.strings.iocs') ELSE '{}' END
+           ELSE '{}' END
+    FROM investigations i
+    JOIN backfill_ids b ON b.id = i.id
+    UNION ALL
+    -- indicators found inside APK members (manifest, DEX)
+    SELECT i.id, i.created_at,
+           CASE WHEN m.type = 'object' THEN
+                CASE WHEN json_type(m.value, '$.iocs') = 'object'
+                     THEN json_extract(m.value, '$.iocs') ELSE '{}' END
+           ELSE '{}' END
+    FROM investigations i
+    JOIN backfill_ids b ON b.id = i.id,
+         json_each(CASE WHEN json_valid(i.report_json) THEN i.report_json ELSE '{}' END,
+                   '$.strings.apk_members') m
+)
+SELECT t.job_id,
        CASE k.key WHEN 'urls' THEN 'url' WHEN 'ipv4' THEN 'ipv4' WHEN 'domains' THEN 'domain'
                   WHEN 'emails' THEN 'email' WHEN 'windows_paths' THEN 'windows_path'
                   WHEN 'unix_paths' THEN 'unix_path' WHEN 'registry_keys' THEN 'registry_key' END AS type,
        CASE WHEN k.key = 'domains' THEN lower(rtrim(json_extract(x.value, '$.value'), '.'))
             ELSE json_extract(x.value, '$.value') END AS value,
-       replace(i.created_at, '+00:00', 'Z') AS seen_at
-FROM investigations i
-JOIN backfill_ids b ON b.id = i.id,
-     json_each(CASE WHEN json_valid(i.report_json) THEN i.report_json ELSE '{}' END, '$.strings.iocs') k,
+       replace(t.created_at, '+00:00', 'Z') AS seen_at
+FROM blocks t,
+     json_each(t.iocs) k,
      json_each(CASE WHEN k.type = 'array' THEN k.value ELSE '[]' END) x
 WHERE x.type = 'object';
 

@@ -28,6 +28,8 @@ data/*.db-wal
 data/*.db-shm
 data/*.db.bak
 data/backups/
+data/evidence/
+data/work/
 data/quarantine_uploads/*
 !data/quarantine_uploads/.gitkeep
 logs/
@@ -38,3 +40,12 @@ logs/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Captures and disk images are evidence: never commit them
+*.pcap
+*.pcapng
+*.cap
+*.dd
+*.img
+*.raw
+*.E01

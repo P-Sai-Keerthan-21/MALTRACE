@@ -65,6 +65,17 @@ class Settings(BaseSettings):
     RATE_LIMIT_ANALYZE_PER_MINUTE: int = 15
     RATE_LIMIT_AUTH_PER_MINUTE: int = 20
 
+    # Believe X-Forwarded-For only behind a reverse proxy that sets it
+    TRUST_PROXY_HEADERS: bool = False
+
+    # Evidence storage & analysis jobs (MAX_UPLOAD_SIZE_BYTES stays the limit for ordinary files)
+    MAX_PCAP_SIZE_BYTES: int = 200 * 1024 * 1024
+    MAX_DISK_IMAGE_SIZE_BYTES: int = 1024 * 1024 * 1024
+    JOB_WORKERS: int = Field(default=2, ge=1, le=16)
+    NETWORK_TIMEOUT_SECONDS: int = Field(default=300, ge=1)
+    DISK_TIMEOUT_SECONDS: int = Field(default=1800, ge=1)
+    WORKER_MEMORY_LIMIT_MB: int = Field(default=1024, ge=64)
+
     # CORS (Explicitly configured origins; no wildcard)
     ALLOWED_ORIGINS: List[str] = Field(
         default_factory=lambda: [
@@ -167,6 +178,8 @@ STATIC_ENGINE_DIR = BASE_DIR / "static_analysis_engine"
 DATA_DIR = settings.DATA_DIR
 UPLOADS_DIR = settings.UPLOADS_DIR
 DATABASE_PATH = settings.DATABASE_PATH
+EVIDENCE_DIR = settings.DATA_DIR / "evidence"     # content-addressed evidence files
+WORK_DIR = settings.DATA_DIR / "work"             # incoming uploads and per-job scratch space
 FRONTEND_DIST_DIR = BASE_DIR / "frontend" / "dist"
 LOG_DIR = settings.LOG_DIR
 
