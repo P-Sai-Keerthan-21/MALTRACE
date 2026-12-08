@@ -162,7 +162,7 @@ def test_evidence_detail_has_history_but_no_server_paths(api):
 def test_modules_say_what_is_available(api):
     modules = {m["name"]: m for m in api.get("/api/modules").json()}
 
-    assert modules["static"]["available"] is True
+    assert modules["static"]["available"] is True and modules["network"]["available"] is True
     assert set(modules) == {"static", "network", "disk", "dynamic"}
     assert modules["disk"] == {"name": "disk", "available": False, "reason": "Not implemented yet."}
 

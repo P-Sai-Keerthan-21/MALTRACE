@@ -178,11 +178,11 @@ def test_ordinary_file_queues_a_static_job(platform):
     assert platform.query("SELECT requested_by_name, status FROM analysis_jobs") == [("analyst_t", "queued")]
 
 
-def test_capture_is_stored_and_says_why_nothing_was_queued(platform):
-    result = platform.ingest(PCAP_HEAD, "c.pcap")
+def test_evidence_without_a_module_is_stored_and_says_why_nothing_was_queued(platform):
+    result = platform.ingest(b"\x00" * 1024, "disk.dd")
 
     assert result["jobs"] == []
-    assert result["unavailable"] == [{"module": "network", "reason": "Not implemented yet."}]
+    assert result["unavailable"] == [{"module": "disk", "reason": "Not implemented yet."}]
     assert platform.count("evidence_files") == 1
 
 

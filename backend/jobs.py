@@ -87,8 +87,9 @@ def request_job(submission_id: str, module: str, user: Dict[str, Any],
             submission = store.get_submission(conn, submission_id)
         if not submission:
             raise NotFound("Submission not found.")
-        if module == "static" and submission["size_bytes"] > settings.MAX_UPLOAD_SIZE_BYTES:
-            raise TooLarge("This file is larger than static analysis accepts.")
+        limit = {"static": settings.MAX_UPLOAD_SIZE_BYTES, "network": settings.MAX_PCAP_SIZE_BYTES}.get(module)
+        if limit is not None and submission["size_bytes"] > limit:
+            raise TooLarge(f"This file is larger than {module} analysis accepts.")
         if evidence.locate(submission["evidence_id"]) is None:
             raise Conflict("The file for this evidence is no longer stored.")
         try:
@@ -151,6 +152,9 @@ def _run_child(job: Dict[str, Any], path) -> None:
     module = job["module"]
     timeout = {"network": settings.NETWORK_TIMEOUT_SECONDS, "disk": settings.DISK_TIMEOUT_SECONDS}[module]
     options = json.loads(job["options_json"]) if job["options_json"] else {}
+    if module == "network":
+        # Stop by itself, with a partial result, before the process is killed
+        options.update(max_packets=settings.NETWORK_MAX_PACKETS, time_budget_seconds=timeout * 0.8)
     work_dir = config.WORK_DIR / "jobs" / job["id"]
     work_dir.mkdir(parents=True, exist_ok=True)
     try:

@@ -16,7 +16,10 @@ MODULES = ("static", "network", "disk", "dynamic")
 AUTOMATIC_MODULE = {"file": "static", "pcap": "network", "disk_image": "disk"}
 
 # name -> "module:Class". A module that is not listed here is not available.
-REGISTRY = {"static": "backend.analyzers.static:StaticAnalyzer"}
+REGISTRY = {
+    "static": "backend.analyzers.static:StaticAnalyzer",
+    "network": "backend.analyzers.network:NetworkAnalyzer",
+}
 
 
 def load_spec(spec: str):

@@ -73,6 +73,7 @@ class Settings(BaseSettings):
     MAX_DISK_IMAGE_SIZE_BYTES: int = 1024 * 1024 * 1024
     JOB_WORKERS: int = Field(default=2, ge=1, le=16)
     NETWORK_TIMEOUT_SECONDS: int = Field(default=300, ge=1)
+    NETWORK_MAX_PACKETS: int = Field(default=500_000, ge=1)
     DISK_TIMEOUT_SECONDS: int = Field(default=1800, ge=1)
     WORKER_MEMORY_LIMIT_MB: int = Field(default=1024, ge=64)
 

@@ -1,7 +1,7 @@
 # MALTRACE Integration Architecture (Phase 2)
 
 **Date:** 2026-12-08  
-**Status:** Approved design, being implemented. Phase 3 step 1 (evidence, jobs, audit) is done; section 20 lists what exists and where it differs.  
+**Status:** Approved design, being implemented. Phase 3 steps 1 (evidence, jobs, audit) and 2 (network) are done; section 20 lists what exists and where it differs.  
 **Builds on:** [INTEGRATION_AUDIT.md](INTEGRATION_AUDIT.md), approved with its recommendations (no CAPE server assumed, host-monitoring features dropped, `pytsk3` disk module only, 1 GB disk image limit, `dpkt` and `pytsk3` may be installed in Phase 3).
 
 ---
@@ -485,3 +485,25 @@ New modules: `backend/errors.py`, `audit.py`, `upload_guard.py`, `routers/`.
 - The upload rate limit applies after the file has been received.
 - After refusing an oversized upload that declared no length, the server answers 413 and discards whatever the client keeps sending.
 - `POST /api/analyze` still reads the body before checking the token (unchanged from before).
+
+### Phase 3 step 2: network
+
+**Implemented:** `backend/analyzers/network/` (`capture.py` reads the file, `collect.py` gathers connections, DNS and HTTP, `assess.py` produces findings, indicators and the verdict). Captures are queued for it automatically on upload. This replaces step 1's note that network is not implemented. dpkt reads only the container, link, IP, TCP and UDP layers; DNS and HTTP request lines are parsed here, because dpkt drops a whole DNS message over common record types and rejects requests whose body spans packets.
+
+**Differences from section 8.2:**
+
+| Design | Built |
+| :--- | :--- |
+| Findings | At most one of each kind, listing up to 50 items |
+| 500,000 packets | Configurable as `NETWORK_MAX_PACKETS`; the time budget is 80% of `NETWORK_TIMEOUT_SECONDS` |
+| (not stated) | The result lists the 500 largest connections, 1,000 DNS names and 500 HTTP requests, with totals; indicators are capped at 5,000 addresses per IP version, 5,000 domains and 2,000 URLs; the whole result is kept under 15 MB |
+| (not stated) | A DNS message with more than 4 questions is ignored and at most 40 answers are read, so a crafted packet cannot stall the parser |
+
+**Known limits:**
+
+- No TCP reassembly and no TLS inspection (so no server names from TLS).
+- DNS is read on port 53 only; mDNS and DNS over HTTPS or TLS are not decoded.
+- PCAPNG: only the first interface's link type is used, and Simple Packet Blocks are skipped.
+- URLs keep their query strings, which can hold passwords or tokens. They appear in results and in the stored indicators. Cookie, authorisation and other headers are never read out.
+- The domain-name heuristic misses dictionary-based generated names and can flag unusual real ones.
+- Tested with generated captures and the contributed two-packet sample, not with recorded real traffic.
