@@ -1,7 +1,7 @@
 # MALTRACE Integration Architecture (Phase 2)
 
 **Date:** 2026-12-08  
-**Status:** Approved design, being implemented. Phase 3 is done: evidence, jobs and audit; network; disk; dynamic; threat intelligence and reporting. Phase 5 (dashboard) is done. Section 20 lists what exists and where it differs.  
+**Status:** Approved design, being implemented. Phase 3 is done: evidence, jobs and audit; network; disk; dynamic; threat intelligence and reporting. Phases 5 (dashboard) and 6 (workflow verification) are done. Section 20 lists what exists and where it differs.  
 **Builds on:** [INTEGRATION_AUDIT.md](INTEGRATION_AUDIT.md), approved with its recommendations (no CAPE server assumed, host-monitoring features dropped, `pytsk3` disk module only, 1 GB disk image limit, `dpkt` and `pytsk3` may be installed in Phase 3).
 
 ---
@@ -607,3 +607,40 @@ New modules: `backend/errors.py`, `audit.py`, `upload_guard.py`, `routers/`.
 - On a phone-width screen the existing top header is wider than the screen (the logout button sits past the edge). This predates Phase 5.
 - Lists refresh when a job the view started finishes; jobs started elsewhere appear after Refresh.
 - Static engine settings shown in Settings other than the upload limit (time budget, entropy threshold and so on) are still fixed text, as before.
+
+### Phase 6: unified workflow
+
+**Module inputs and requirements.** Not every module runs on every upload. The server picks the automatic module from the file's content (captures by their magic bytes, disk images by a `.dd`, `.img` or `.raw` name, everything else is a file), or from the `kind` the client sends.
+
+| Module | Accepts | Runs | Needs | Limits (defaults) |
+| :--- | :--- | :--- | :--- | :--- |
+| Static | Any file (PE, ELF, PDF, APK, ZIP and others are parsed; anything else gets hashes, strings and YARA) | Automatically for files; on request for any submission | Nothing extra | `MAX_UPLOAD_SIZE_BYTES` 100 MB; the engine's own time budget |
+| Network | PCAP or PCAPNG | Automatically for captures; on request for any submission (a file that is not a capture fails its job with a plain message) | `dpkt` | `MAX_PCAP_SIZE_BYTES` 200 MB; `NETWORK_TIMEOUT_SECONDS` 300; `NETWORK_MAX_PACKETS`; child process with `WORKER_MEMORY_LIMIT_MB` |
+| Disk | RAW disk images | Automatically for disk images; on request for files too (an image with another name) | `pytsk3` loading on the server (Linux in practice) | `MAX_DISK_IMAGE_SIZE_BYTES` 1 GB; `DISK_TIMEOUT_SECONDS` 1800; child process |
+| Dynamic | Ordinary files only, never captures or images | Only on request with `confirm_execution: true`; never automatically | A CAPEv2 server configured with the `SANDBOX_*` settings | `SANDBOX_MAX_FILE_BYTES` 100 MB; `SANDBOX_TIMEOUT_SECONDS` 120 run time; `SANDBOX_MAX_WAIT_SECONDS` 1800 |
+
+**The 15 steps of the requested workflow, as built:**
+
+| Step | How |
+| :--- | :--- |
+| 1-3 Upload, validate, SHA-256 | `POST /api/evidence`: size limit per kind while streaming, empty files refused, SHA-256, SHA-1 and MD5 computed while storing |
+| 4 Case | `case_id` in the upload, or a new case named after the file |
+| 5 Store | Content-addressed, read-only, under `data/evidence/`; never served or executed |
+| 6 Job | One job per module run, with status, stage, requester and times |
+| 7 Static | Automatic for files |
+| 8 Dynamic | Explicit request with confirmation. "Or configured" (running every upload in the sandbox automatically) was not built: the approved design requires a person to confirm each run |
+| 9 Network | Automatic for captures; traffic seen in the sandbox is imported with the dynamic result |
+| 10 Disk | Automatic for disk images where the module is available |
+| 11 Normalise and correlate | Every module's output is a `ModuleResult`; indicators, YARA matches and mappings go to shared tables keyed by job, submission and case |
+| 12 IOCs | One `iocs` row per indicator, with every sighting. A SHA-256 indicator that equals a stored evidence file is linked to it (`stored_evidence` on `GET /api/iocs/{id}`, added in this phase) |
+| 13 ATT&CK | Reviewed table; `capability` for static rules, `observed` for traffic and sandbox findings |
+| 14 Explainable risk | The case verdict with its reasons and coverage. No numeric score, as decided in the design |
+| 15 Report | `POST /api/cases/{id}/reports`, JSON and HTML |
+
+**Checked:** `tests_phase6_workflow.py` takes one case through the HTTP API: a file, a capture and (on Linux) a generated disk image uploaded into it, a confirmed sandbox run answered by a stand-in for CAPE, then indicators seen by two modules, the hash link, ATT&CK mappings from three modules, the assessment, both report formats and the audit trail. On Windows the disk part is skipped inside the test, because the module is unavailable there. The original upload route is checked to feed the same indicator store.
+
+**Not built in this phase:**
+
+- Requests for network analysis of a file that is not a capture are still accepted and fail as a job, as before (an existing test relies on it).
+- Automatic sandbox submission, as above.
+- A sandbox run uses the stand-in in tests; it has not run against a real CAPE.

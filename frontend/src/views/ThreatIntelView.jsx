@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Crosshair, Search, X } from 'lucide-react';
 import { fetchIoc, fetchIocs } from '../api';
 import { SeverityBadge } from '../components/Badge';
-import { DataTable, ErrorState, LoadingState, Pager, Panel, ViewHeader } from '../components/ui';
+import { DataTable, ErrorState, LoadingState, Notice, Pager, Panel, ViewHeader } from '../components/ui';
 import { inputClass } from '../components/styles';
 import { useApi } from '../hooks/useApi';
 import { formatDate, truncateHash } from '../utils';
@@ -26,6 +26,13 @@ function Sightings({ iocId, onClose }) {
             <div className="font-mono text-slate-200 break-all">{ioc.data.value}</div>
             <div className="text-slate-500 font-mono">{ioc.data.type} · first seen {formatDate(ioc.data.first_seen_at)}</div>
           </div>
+          {ioc.data.stored_evidence?.length > 0 && (
+            <Notice tone="warn">
+              This hash is also a file stored as evidence:{' '}
+              {ioc.data.stored_evidence.map((e) => e.file_names.join(', ')).join('; ')}
+              {ioc.data.stored_evidence.some((e) => e.purged_at) && ' (stored copy since removed)'}.
+            </Notice>
+          )}
           <DataTable
             rows={ioc.data.sightings.items}
             rowKey={(s) => s.job_id}
