@@ -2,7 +2,8 @@
 
 **Date:** 2026-12-08  
 **Base commit:** `de27eac` (branch `claude/maltrace-module-integration-888057`)  
-**Scope:** Read-only audit. No existing source file was changed. This document is the only file added to the repository.
+**Scope:** Read-only audit. No existing source file was changed. This document is the only file added to the repository.  
+**Later status:** this is the audit as written before integration. Section 14 records what became of each finding; the integrated system is described in [INTEGRATION_ARCHITECTURE.md](INTEGRATION_ARCHITECTURE.md).
 
 Contributions audited (extracted to a temporary folder outside the repository, not copied into it):
 
@@ -359,3 +360,59 @@ Run on 2026-12-08, Windows 11, Python 3.12.10, using the existing project virtua
 | 3 | Use only the `pytsk3` disk module? | Yes. |
 | 4 | Maximum disk image size for web upload? | Start at 1 GB, configurable. |
 | 5 | May `dpkt` and `pytsk3` be installed from PyPI into the project venv in Phase 3? | Yes; without them network and disk analysis cannot be tested. |
+
+---
+
+## 14. Outcome of the findings (added after Phase 9)
+
+### Security concerns in the contributions
+
+The contributed service was not merged as a second application: its code was rewritten into the platform, so most findings no longer have code to apply to.
+
+| ID | Outcome |
+| :--- | :--- |
+| S1 | Every new route requires a token; a test lists all routes and checks 401 and 403 |
+| S2, S3 | Host process and file monitors were not ported (agreed in Phase 2) |
+| S4 | No extraction route exists. Files from disk images are extracted to the job's work folder under generated names and deleted after analysis |
+| S5 | Suricata and Zeek runners were not ported |
+| S6 | No route accepts analysis results from callers |
+| S7 | TLS verification to CAPE is on by default, cannot be turned off in production, and a private CA can be configured; production also requires https |
+| S8, S9, S11 | Server paths, raw exceptions and the sandbox address are kept out of responses (tests check for them) |
+| S10 | Captures are read as a stream with packet and connection limits |
+| S12 | Callers cannot pass CAPE options or tags; the route is always explicit |
+| S13 | Only `Host`, `User-Agent`, `Content-Type` and `Content-Length` are kept from HTTP requests |
+
+### Dynamic and network defects
+
+| ID | Outcome |
+| :--- | :--- |
+| D1 | `data.task_ids` is read and every task is followed |
+| D2 | `httpx` is used and declared in `requirements.txt` |
+| D3, D6 | The code they concern was not ported |
+| D4 | Sandbox settings are read when used |
+| D5 | Submission and polling run in a background thread; requests never wait for the sandbox |
+| N1 | A test asserts that `facebook.com`, `linkedin.com`, `wikipedia.org` and others give no finding above `info` |
+| N2 | The API-matching module was not ported |
+| N3 | Ethernet, Linux cooked and raw IP, IPv4 and IPv6; HTTP on any TCP port. Still no TCP reassembly (stated in results) |
+| N4 | Limits produce a `partial` result with a warning |
+
+### Disk module controls
+
+All four were done: extraction under the job's work folder, extracted files deleted after analysis, parsing in a limited child process, and host paths removed from results.
+
+### Existing platform
+
+| Finding | Outcome |
+| :--- | :--- |
+| `X-Forwarded-For` trusted | Ignored unless `TRUST_PROXY_HEADERS=true` |
+| Development fallback passwords in `config.py` | Unchanged; production mode still rejects them |
+| Quarantine retention only on an admin call | Unchanged |
+| No audit table | `audit_events`, append-only |
+| Extension mismatch never reported for uploads | Fixed: the engine is given the original file name |
+| Tests write into the real database | Fixed: `run_tests.bat` uses a temporary folder (Phase 8) |
+
+### Missing functionality (section 10)
+
+- **Built:** cases, analysis jobs, correlation across modules, a consolidated indicator store, ATT&CK mapping, an explainable case assessment, JSON and HTML reports, audit events, dashboard views for network, disk, dynamic, indicators and reports.
+- **Not built:** STIX/TAXII exchange, E01 and other image containers, and a numeric risk score (left out by design).
+- **Dashboard items listed for Phase 5:** all corrected.

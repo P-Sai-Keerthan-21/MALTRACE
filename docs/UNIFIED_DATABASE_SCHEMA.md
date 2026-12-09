@@ -1,7 +1,7 @@
 # MALTRACE Unified Database Schema (Phase 4)
 
 **Date:** 2026-12-08  
-**Status:** Migration 1 is implemented in `backend/migrations/` (Phase 4b). It has run on copies only; your real database has not been changed. Application code does not use the new tables yet (Phase 3).  
+**Status:** Migration 1 is implemented in `backend/migrations/` (Phase 4b) and every new table is used by the application (Phase 3). The migration has run on copies of your database and in the Windows and Linux test suites; your real database is upgraded, after a backup, the first time the integrated server starts against it.  
 **Builds on:** [INTEGRATION_ARCHITECTURE.md](INTEGRATION_ARCHITECTURE.md), section 11.
 
 One SQLite database (`data/investigations.db`), as today. Sample and evidence files stay on disk; the database holds metadata, hashes and results.
@@ -530,7 +530,7 @@ Writing the tests found one fault in the proposed back-fill: a stored report who
 
 Writing the Phase 3 code found a second one: indicators found inside APK members were not back-filled. Section 7 now includes them.
 
-**Not covered yet** (when the migrations were built; disk entries, ATT&CK mappings and reports have been written by application code since Phase 3): the migration has not run on your real database, or on Linux or macOS; the diagram above has not been rendered here.
+**Not covered yet:** the migration has not run on your real database itself (only on copies) or on macOS. It has run on Linux in the test suite. The diagram above has not been rendered here.
 
 ---
 
