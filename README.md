@@ -138,14 +138,14 @@ python -m pip install -r requirements.txt
 To confirm the teammate's static analysis engine passes all internal tests:
 ```powershell
 & "static_analysis_engine\.venv\Scripts\python.exe" -m pytest "static_analysis_engine\tests"
-# Output: 52 passed in 2.42s
+# Output (Windows): 52 passed, 1 skipped (the disk test file needs pytsk3, which Windows blocks)
 ```
 
-### Step 3: Run Backend & Full Integration Test Suite
+### Step 3: Run Every Test Suite
 ```powershell
-& "static_analysis_engine\.venv\Scripts\python.exe" tests_backend.py
-# Output: ALL 12 VERIFICATION & INTEGRATION TESTS PASSED!
+.\run_tests.bat
 ```
+This runs the 12 integration checkpoints, every pytest suite and the dashboard's tests, lint and build. It uses a new temporary folder for the database, evidence and logs, so your own `data/` folder is never touched. Do not run `tests_backend.py` on its own without setting `DATA_DIR` and `DATABASE_PATH` to a scratch folder: it writes test records. Results and coverage are in [docs/INTEGRATION_TEST_REPORT.md](docs/INTEGRATION_TEST_REPORT.md).
 
 ### Step 4: Launch Application Server
 To start the unified web application on `http://127.0.0.1:8000`:
