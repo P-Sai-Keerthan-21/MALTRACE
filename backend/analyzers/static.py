@@ -4,6 +4,7 @@ It runs inside the server (not in a child process) and keeps its own report form
 which is stored in the ``investigations`` table as before. ``to_module_result`` derives
 the common view used for indicators, matches and correlation.
 """
+import importlib
 from typing import Any, Dict, Tuple
 
 from .result import SCHEMA_VERSION, SEVERITIES, VERDICTS
@@ -14,10 +15,24 @@ IOC_KEYS = {          # the engine's name -> the platform's indicator type
 }
 
 
+# Libraries the engine's parsers import; without any of them the engine cannot load
+_ENGINE_LIBRARIES = {"pefile": "pefile", "elftools": "pyelftools", "pypdf": "pypdf"}
+
+
 class StaticAnalyzer:
     name = "static"
 
     def availability(self) -> Tuple[bool, str]:
+        for module, package in _ENGINE_LIBRARIES.items():
+            try:
+                importlib.import_module(module)
+            except ImportError:
+                return False, f"The static engine cannot load: the {package} library ({module}) is missing."
+        try:
+            importlib.import_module("yara")
+        except ImportError:
+            # The engine still runs and says so in each report
+            return True, "YARA rules are not checked: the yara-python library could not be loaded."
         return True, ""
 
 
