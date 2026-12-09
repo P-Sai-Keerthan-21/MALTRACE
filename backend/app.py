@@ -51,7 +51,7 @@ from .auth import (
 )
 from .rate_limit import rate_limiter, get_client_ip
 from .logging_config import logger
-from . import audit, jobs, sandbox
+from . import audit, evidence, jobs, sandbox
 from .errors import PlatformError
 from .routers import (
     audit as audit_routes, cases, evidence as evidence_routes, iocs, jobs as job_routes, reports as report_routes,
@@ -149,6 +149,7 @@ def health_check():
         "auth_enabled": True,
         "sandbox_enabled": settings.SANDBOX_ENABLED,
         "quarantine_retention_hours": settings.QUARANTINE_RETENTION_HOURS,
+        "upload_limits_bytes": {kind: evidence.size_limit(kind) for kind in evidence.KINDS},
         "supported_formats": [
             {"type": "pe", "name": "Windows Portable Executable", "extensions": [".exe", ".dll", ".sys", ".scr", ".ocx"]},
             {"type": "elf", "name": "Linux ELF Executable / Object", "extensions": [".elf", ".so", ".bin", ".o"]},

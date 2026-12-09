@@ -1,7 +1,7 @@
 # MALTRACE Integration Architecture (Phase 2)
 
 **Date:** 2026-12-08  
-**Status:** Approved design, being implemented. Phase 3 is done: evidence, jobs and audit; network; disk; dynamic; threat intelligence and reporting. Section 20 lists what exists and where it differs. The dashboard (Phase 5) has no view for the new parts yet.  
+**Status:** Approved design, being implemented. Phase 3 is done: evidence, jobs and audit; network; disk; dynamic; threat intelligence and reporting. Phase 5 (dashboard) is done. Section 20 lists what exists and where it differs.  
 **Builds on:** [INTEGRATION_AUDIT.md](INTEGRATION_AUDIT.md), approved with its recommendations (no CAPE server assumed, host-monitoring features dropped, `pytsk3` disk module only, 1 GB disk image limit, `dpkt` and `pytsk3` may be installed in Phase 3).
 
 ---
@@ -556,7 +556,7 @@ New modules: `backend/errors.py`, `audit.py`, `upload_guard.py`, `routers/`.
 - One thread submits and polls: a slow sandbox delays other dynamic jobs, not local ones.
 - Cancelling a job, and deleting the task or sample on the CAPE host, are not implemented.
 - Screenshots, memory dumps, the capture CAPE records and API call arguments are not imported.
-- The dashboard has no view for dynamic analysis yet (Phase 5).
+- The dashboard had no view for dynamic analysis at this step (added in Phase 5).
 
 ### Phase 3 step 5: threat intelligence and reporting
 
@@ -582,3 +582,28 @@ New modules: `backend/errors.py`, `audit.py`, `upload_guard.py`, `routers/`.
 - The CAPE signature mappings have not been seen on a real sandbox.
 - `GET /api/jobs/{id}/result` and the original analysis routes still return static engine error messages unchanged, which can include a server path.
 - No STIX/TAXII export and no PDF (print the HTML).
+
+### Phase 5: dashboard
+
+**Implemented:** views for network analysis, disk forensics, dynamic analysis (replacing its placeholder), indicators (replacing the threat-intelligence placeholder and its sample STIX object) and cases and reports; module status and job counts on the overview; module status and upload limits in settings; a sidebar status that follows `/api/health`. Shared pieces: `EvidenceUpload`, `JobParts` (status, polling, findings, indicators, warnings), `ui.jsx` (panels, tables, pager, loading, empty and error states) and `hooks/useApi.js`. The static analysis and history views are unchanged. No new packages.
+
+**Server additions:** `/api/health` gains `upload_limits_bytes` (per kind) and `/api/stats` gains `jobs_by_module` and `active_jobs`.
+
+**As built, beyond section 15:**
+
+| Point | Built |
+| :--- | :--- |
+| Uploads in the network and disk views | Sent with the view's kind, so a capture or image with an unusual name is treated as the analyst intends. The upload area is hidden when the module cannot run |
+| Dynamic analysis | The analyst picks a file uploaded for static analysis, ticks a confirmation, then starts the run; the button stays disabled until then |
+| Adding evidence to a case | From the case page, with the server choosing the module from the content. Static analysis view uploads still create their own case, as before |
+| Values shown that were hardcoded before | Overview module list, sidebar status and rule-file count, settings upload limit and rule files now come from the server. The "pending" count is jobs queued or running |
+| Report downloads | Fetched with the session token and saved under the server's own file name |
+
+**Checked:** in a browser against a real server on scratch data: every new view, an upload from the network view, indicator search and sightings, case assessment, report generation and both downloads, a dynamic run against a stand-in sandbox (not CAPE), and the disk view against a Linux server in Docker analysing a generated FAT16 image. Phone-width layout of the new views.
+
+**Known limits:**
+
+- There are no automated frontend tests: the project has no frontend test tooling, and none was added. The views were checked by hand as above.
+- On a phone-width screen the existing top header is wider than the screen (the logout button sits past the edge). This predates Phase 5.
+- Lists refresh when a job the view started finishes; jobs started elsewhere appear after Refresh.
+- Static engine settings shown in Settings other than the upload limit (time budget, entropy threshold and so on) are still fixed text, as before.

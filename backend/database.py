@@ -438,6 +438,12 @@ def get_stats() -> Dict[str, Any]:
         """)
         recent_investigations = [dict(r) for r in cursor.fetchall()]
 
+        jobs_by_module = {module: 0 for module in ("static", "network", "disk", "dynamic")}
+        for module, count in conn.execute("SELECT module, COUNT(*) FROM analysis_jobs GROUP BY module"):
+            jobs_by_module[module] = count
+        active_jobs = conn.execute(
+            "SELECT COUNT(*) FROM analysis_jobs WHERE status IN ('queued', 'running')").fetchone()[0]
+
         return {
             "total_samples": total_samples,
             "malicious_samples": malicious_samples,
@@ -445,6 +451,8 @@ def get_stats() -> Dict[str, Any]:
             "pending_investigations": 0,
             "type_breakdown": type_breakdown,
             "recent_investigations": recent_investigations,
+            "jobs_by_module": jobs_by_module,
+            "active_jobs": active_jobs,
         }
 
 

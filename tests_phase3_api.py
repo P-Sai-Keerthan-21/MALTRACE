@@ -470,3 +470,24 @@ def test_engine_log_messages_reach_the_platform_log():
     platform_handlers = logging.getLogger("ps02").handlers
 
     assert set(platform_handlers) <= set(logging.getLogger("static_analysis").handlers)
+
+
+# ---------------------------------------------------------- dashboard additions
+
+def test_health_states_the_upload_limit_of_each_kind(api):
+    limits = api.client.get("/api/health").json()["upload_limits_bytes"]
+
+    assert limits == {"file": settings.MAX_UPLOAD_SIZE_BYTES, "pcap": settings.MAX_PCAP_SIZE_BYTES,
+                      "disk_image": settings.MAX_DISK_IMAGE_SIZE_BYTES}
+
+
+def test_stats_count_jobs_by_module_and_those_still_waiting(api):
+    api.upload(PE_BYTES, "a.exe")
+    jobs.run_pending()
+    api.upload(PCAP_HEAD, "b.pcap")
+
+    body = api.get("/api/stats").json()
+
+    assert body["jobs_by_module"] == {"static": 1, "network": 1, "disk": 0, "dynamic": 0}
+    assert body["active_jobs"] == 1
+    assert body["total_samples"] == 1                       # existing fields are unchanged
