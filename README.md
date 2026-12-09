@@ -194,6 +194,21 @@ npm run dev
 
 Run one server process only: the job queue and rate limits are not shared between processes.
 
+### Running in Docker (Linux, with disk analysis)
+
+On Windows, Smart App Control can block pytsk3's unsigned library, which leaves disk analysis unavailable. The Docker setup runs MALTRACE on Linux, where pytsk3 loads, and serves the same dashboard. It needs Docker Desktop.
+
+```powershell
+docker compose up -d --build
+```
+
+- **Dashboard:** http://127.0.0.1:8000. It's reachable from this computer only. Stop a Windows run of `run_server.py` first, or use another port: `$env:MALTRACE_PORT=8001; docker compose up -d`.
+- **Settings:** read from `.env` if it exists. Inside the container the server always listens on port 8000 and keeps its database, evidence and logs in the `maltrace-data` volume. This is a separate database from the Windows run's `data/` folder.
+- **Logs and stopping:** `docker compose logs -f` follows the log. `docker compose down` stops the container and keeps the data; add `-v` to delete it.
+- **After code changes:** run `docker compose up -d --build` again.
+
+The container runs as an ordinary user with all Linux capabilities dropped. Uploaded files are never executed in it.
+
 ---
 
 ## 9. Testing
