@@ -1,0 +1,23 @@
+# Keep the build small and keep data, secrets and Windows builds out of the image
+.git
+.github
+.claude
+**/__pycache__
+**/*.pyc
+**/.venv
+**/node_modules
+frontend/dist
+data
+logs
+.env
+.env.*
+!.env.example
+docs
+documentation
+demo_samples
+tests_*.py
+static_analysis_engine/tests
+static_analysis_engine/output
+*.md
+!static_analysis_engine/rules/**
+test_inputs/

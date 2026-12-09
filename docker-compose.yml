@@ -1,0 +1,38 @@
+# MALTRACE on Linux, in Docker, so disk analysis (pytsk3) works on any host.
+#
+#   docker compose up -d --build      start (first run builds the image)
+#   docker compose logs -f            follow the server log
+#   docker compose down               stop (the data volume is kept)
+#
+# Dashboard: http://127.0.0.1:8000 (only reachable from this computer).
+# Settings come from .env if it exists (copy .env.example); the lines under "environment"
+# always win, because the server must listen inside the container and keep its data in /data.
+# The database here is separate from the one a Windows run of MALTRACE uses (data/).
+
+services:
+  maltrace:
+    build: .
+    image: maltrace:latest
+    container_name: maltrace
+    ports:
+      - "127.0.0.1:${MALTRACE_PORT:-8000}:8000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      HOST: 0.0.0.0
+      PORT: "8000"
+      DATA_DIR: /data
+      DATABASE_PATH: /data/investigations.db
+      UPLOADS_DIR: /data/quarantine_uploads
+      LOG_DIR: /data/logs
+    volumes:
+      - maltrace-data:/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: unless-stopped
+
+volumes:
+  maltrace-data:
