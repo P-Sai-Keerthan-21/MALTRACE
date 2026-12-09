@@ -12,7 +12,12 @@ from pathlib import Path
 
 import pytest
 
-pytest.importorskip("pytsk3", reason="pytsk3 is required for disk forensics tests")
+# Skip when pytsk3 is missing, and also when it is installed but cannot load (for example
+# when Windows Smart App Control blocks its native library). importorskip skips only the first.
+try:
+    import pytsk3  # noqa: F401
+except ImportError as exc:
+    pytest.skip(f"pytsk3 is required for disk forensics tests ({type(exc).__name__})", allow_module_level=True)
 
 from analyzer.disk import DiskAnalysisConfig, analyze_disk_image  # noqa: E402
 from analyzer.disk import tsk_reader  # noqa: E402
