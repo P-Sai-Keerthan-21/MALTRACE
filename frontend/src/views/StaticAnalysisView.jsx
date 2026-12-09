@@ -162,6 +162,7 @@ export default function StaticAnalysisView({
       {/* Complete Structured Analysis Report */}
       {currentReport && (
         <AnalysisReport 
+          key={currentReport.analysis_id || 'report'}
           report={currentReport} 
           onNewAnalysis={handleNewAnalysis} 
         />

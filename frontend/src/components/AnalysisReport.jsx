@@ -31,10 +31,8 @@ export default function AnalysisReport({ report, onNewAnalysis }) {
   const [stringsEncoding, setStringsEncoding] = useState('all');
   const [stringsPage, setStringsPage] = useState(0);
   const STRINGS_PAGE_SIZE = 100;
-  const [serverStrings, setServerStrings] = useState([]);
-  const [serverStringsTotal, setServerStringsTotal] = useState(0);
-  const [stringsLoading, setStringsLoading] = useState(false);
-  const [stringsError, setStringsError] = useState('');
+  // The last answer from the server, and which request (stringsKey) it belongs to
+  const [stringsResult, setStringsResult] = useState({ key: null, items: [], total: 0, error: '' });
   const [jsonCopied, setJsonCopied] = useState(false);
 
   useEffect(() => {
@@ -45,39 +43,37 @@ export default function AnalysisReport({ report, onNewAnalysis }) {
     return () => clearTimeout(timer);
   }, [stringsSearch]);
 
-  useEffect(() => {
-    setStringsPage(0);
-  }, [stringsEncoding, report?.analysis_id]);
+  // Each report gets its own component (keyed by analysis_id), so only the encoding resets the page here
+  const analysisId = report?.analysis_id;
+  const stringsKey = JSON.stringify([analysisId, stringsPage, debouncedSearch, stringsEncoding]);
+  const serverStrings = stringsResult.items;
+  const serverStringsTotal = stringsResult.total;
+  const stringsLoading = activeTab === 'strings' && Boolean(analysisId) && stringsResult.key !== stringsKey;
+  const stringsError = stringsResult.key === stringsKey ? stringsResult.error : '';
 
   useEffect(() => {
-    if (!report || activeTab !== 'strings' || !report.analysis_id) return;
+    if (activeTab !== 'strings' || !analysisId) return undefined;
     let cancelled = false;
-    setStringsLoading(true);
-    setStringsError('');
-    fetchInvestigationStrings(report.analysis_id, {
+    fetchInvestigationStrings(analysisId, {
       limit: STRINGS_PAGE_SIZE,
       offset: stringsPage * STRINGS_PAGE_SIZE,
       search: debouncedSearch,
       encoding: stringsEncoding,
     })
       .then((res) => {
-        if (!cancelled) {
-          setServerStrings(res.items || []);
-          setServerStringsTotal(res.total || 0);
-        }
+        if (!cancelled) setStringsResult({ key: stringsKey, items: res.items || [], total: res.total || 0, error: '' });
       })
       .catch((err) => {
         if (!cancelled) {
-          setStringsError(err.message || 'Failed to load extracted strings.');
+          setStringsResult((previous) => ({
+            ...previous, key: stringsKey, error: err.message || 'Failed to load extracted strings.',
+          }));
         }
-      })
-      .finally(() => {
-        if (!cancelled) setStringsLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [activeTab, report?.analysis_id, stringsPage, debouncedSearch, stringsEncoding]);
+  }, [activeTab, analysisId, stringsKey, stringsPage, debouncedSearch, stringsEncoding]);
 
   if (!report) return null;
 
@@ -226,6 +222,35 @@ export default function AnalysisReport({ report, onNewAnalysis }) {
           )}
         </div>
       </div>
+
+      {/* What the engine could not do: shown only when it reported something */}
+      {(errors.length > 0 || warnings.length > 0) && (
+        <div role="status" className="p-4 rounded-xl border border-amber-800/60 bg-amber-950/20 space-y-2">
+          <div className="flex items-center space-x-2 text-xs font-semibold text-amber-200">
+            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+            <span>
+              {report.status === 'partial' || report.status === 'error'
+                ? 'This analysis is incomplete.'
+                : 'The engine reported problems during this analysis.'}
+              {' '}{errors.length > 0 && `${errors.length} error${errors.length === 1 ? '' : 's'}`}
+              {errors.length > 0 && warnings.length > 0 && ', '}
+              {warnings.length > 0 && `${warnings.length} warning${warnings.length === 1 ? '' : 's'}`}
+            </span>
+          </div>
+          <ul className="list-disc pl-6 space-y-1 text-xs break-words">
+            {errors.map((item, index) => (
+              <li key={`e${index}`} className="text-rose-300">
+                {typeof item === 'string'
+                  ? item
+                  : [item.stage, item.error_type, item.message].filter(Boolean).join(': ')}
+              </li>
+            ))}
+            {warnings.map((item, index) => (
+              <li key={`w${index}`} className="text-amber-200">{String(item)}</li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {/* Tabs Bar */}
       <div className="flex border-b border-slate-800 space-x-2 overflow-x-auto pb-1">
@@ -636,7 +661,10 @@ export default function AnalysisReport({ report, onNewAnalysis }) {
 
                 <select
                   value={stringsEncoding}
-                  onChange={(e) => setStringsEncoding(e.target.value)}
+                  onChange={(e) => {
+                    setStringsEncoding(e.target.value);
+                    setStringsPage(0);
+                  }}
                   className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-300 focus:outline-none font-mono"
                 >
                   <option value="all">All Encodings</option>

@@ -48,7 +48,13 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [verdictFilter, setVerdictFilter] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
-  const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [historyVersion, setHistoryVersion] = useState(0);        // bumped to fetch the list again
+  const [loadedHistoryKey, setLoadedHistoryKey] = useState(null); // which request the list on screen answers
+  const showsHistory = activeTab === 'history' || activeTab === 'overview';
+  const historyKey = JSON.stringify([user?.id ?? null, historyVersion, debouncedSearch, verdictFilter, typeFilter]);
+  const isLoadingHistory = Boolean(user) && showsHistory && loadedHistoryKey !== historyKey;
+  const reloadHistory = () => setHistoryVersion((version) => version + 1);
 
   // Load initial environment data
   const loadInitialData = async () => {
@@ -86,31 +92,40 @@ export default function App() {
     return () => window.removeEventListener('soc-unauthorized', handleUnauthorized);
   }, []);
 
-  // Fetch investigations when history filters change or when history tab is activated
-  const loadInvestigations = async () => {
-    setIsLoadingHistory(true);
-    try {
-      const res = await fetchAnalyses({
-        limit: 50,
-        offset: 0,
-        search: searchQuery,
-        verdict: verdictFilter,
-        file_type: typeFilter,
-      });
-      setInvestigations(res.items || []);
-      setTotalCount(res.total || 0);
-    } catch (e) {
-      console.error('Failed to load investigations', e);
-    } finally {
-      setIsLoadingHistory(false);
-    }
-  };
-
+  // Search as the analyst types, without a request for every key
   useEffect(() => {
-    if (user && (activeTab === 'history' || activeTab === 'overview')) {
-      loadInvestigations();
-    }
-  }, [user, activeTab, searchQuery, verdictFilter, typeFilter]);
+    const timer = setTimeout(() => setDebouncedSearch(searchQuery), 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  // Fetch investigations when history filters change, when the history or overview tab is
+  // shown, or when reloadHistory() is called. Only the latest request may fill the list: an
+  // older answer arriving late is ignored.
+  useEffect(() => {
+    if (!user || !showsHistory) return undefined;
+    let current = true;
+    fetchAnalyses({
+      limit: 50,
+      offset: 0,
+      search: debouncedSearch,
+      verdict: verdictFilter,
+      file_type: typeFilter,
+    })
+      .then((res) => {
+        if (!current) return;
+        setInvestigations(res.items || []);
+        setTotalCount(res.total || 0);
+      })
+      .catch((e) => {
+        if (current) console.error('Failed to load investigations', e);
+      })
+      .finally(() => {
+        if (current) setLoadedHistoryKey(historyKey);
+      });
+    return () => {
+      current = false;
+    };
+  }, [user, showsHistory, historyKey, debouncedSearch, verdictFilter, typeFilter]);
 
   // Handle clicking an investigation to view full report
   const handleSelectInvestigation = async (id) => {
@@ -129,7 +144,7 @@ export default function App() {
   const handleDeleteInvestigation = async (id) => {
     try {
       await deleteAnalysisById(id);
-      await loadInvestigations();
+      reloadHistory();
       const newStats = await fetchStats().catch(() => null);
       if (newStats) setStats(newStats);
       if (currentReport && currentReport.analysis_id === id) {
@@ -150,7 +165,7 @@ export default function App() {
       // Refresh stats and history
       const newStats = await fetchStats().catch(() => null);
       if (newStats) setStats(newStats);
-      loadInvestigations();
+      reloadHistory();
     } catch (e) {
       console.error('Error running sample:', e);
       alert(`Analysis failed: ${e.message}`);
@@ -163,7 +178,7 @@ export default function App() {
   const handleAnalysisSuccess = async () => {
     const newStats = await fetchStats().catch(() => null);
     if (newStats) setStats(newStats);
-    loadInvestigations();
+    reloadHistory();
   };
 
   const handleNewAnalysis = () => {
@@ -181,9 +196,8 @@ export default function App() {
     return (
       <LoginModal
         onLoginSuccess={(loggedInUser) => {
-          setUser(loggedInUser);
+          setUser(loggedInUser);       // the history effect fetches the list for the new user
           loadInitialData();
-          loadInvestigations();
         }}
       />
     );
@@ -220,7 +234,7 @@ export default function App() {
           onOpenMobileMenu={() => setMobileSidebarOpen(true)}
           onRefresh={() => {
             loadInitialData();
-            loadInvestigations();
+            reloadHistory();
           }}
         />
 
@@ -269,7 +283,7 @@ export default function App() {
               setVerdictFilter={setVerdictFilter}
               typeFilter={typeFilter}
               setTypeFilter={setTypeFilter}
-              onRefresh={loadInvestigations}
+              onRefresh={reloadHistory}
               onSelectInvestigation={handleSelectInvestigation}
               onDeleteInvestigation={handleDeleteInvestigation}
               isLoading={isLoadingHistory}
