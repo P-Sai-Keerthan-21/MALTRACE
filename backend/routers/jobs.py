@@ -23,7 +23,7 @@ class CreateJobRequest(BaseModel):
 def list_modules(_user: dict = Depends(require_analyst)):
     listed = []
     for name in analyzers.MODULES:
-        available, reason = modules.availability(name)
+        available, reason = modules.availability(name, check_connection=True)
         listed.append({"name": name, "available": available, "reason": reason})
     return listed
 

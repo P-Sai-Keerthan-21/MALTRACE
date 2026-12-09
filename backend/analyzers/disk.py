@@ -8,6 +8,7 @@ Files are copied out of the image into a temporary folder, analysed and deleted 
 process that folder is inside the job's work directory, which the server removes even if the worker dies.
 """
 import importlib
+import logging
 import os
 import tempfile
 from pathlib import Path
@@ -55,8 +56,13 @@ class DiskAnalyzer:
     def availability(self) -> Tuple[bool, str]:
         try:                                    # installed is not enough: the library has to load
             importlib.import_module("pytsk3")
-        except ImportError:
-            return False, "The pytsk3 library (The Sleuth Kit) is not installed or could not be loaded."
+        except ModuleNotFoundError:
+            return False, "The pytsk3 library (The Sleuth Kit) is not installed."
+        except (ImportError, OSError) as exc:
+            # Its native library is there but was refused, e.g. by Windows application control
+            logging.getLogger("ps02").warning("pytsk3 could not be loaded: %s", type(exc).__name__)
+            return False, ("The pytsk3 library is installed but could not be loaded. On Windows, Smart App "
+                           "Control or antivirus software can block its native library.")
         return True, ""
 
     def run(self, path: Path, declared_name: str, options: Dict[str, Any]) -> Dict[str, Any]:

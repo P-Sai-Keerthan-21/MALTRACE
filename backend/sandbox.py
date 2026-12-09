@@ -48,11 +48,12 @@ def _guarded(action, job_id: str) -> None:
         jobs.fail_job(job_id, "Analysis failed.")
 
 
-def _client() -> CapeClient:
+def _client(timeout: float = 60.0) -> CapeClient:
     verify: Any = settings.SANDBOX_VERIFY_TLS
     if verify and settings.SANDBOX_CA_BUNDLE:
         verify = ssl.create_default_context(cafile=settings.SANDBOX_CA_BUNDLE)
-    return CapeClient(settings.SANDBOX_API_URL.strip(), settings.SANDBOX_API_KEY.get_secret_value(), verify=verify)
+    return CapeClient(settings.SANDBOX_API_URL.strip(), settings.SANDBOX_API_KEY.get_secret_value(), verify=verify,
+                      timeout=timeout)
 
 
 def _submit(job: Dict[str, Any]) -> None:

@@ -97,7 +97,7 @@ def request_job(submission_id: str, module: str, user: Dict[str, Any],
                 options: Optional[Dict[str, Any]] = None, confirm_execution: bool = False) -> Dict[str, Any]:
     if module not in analyzers.MODULES:
         raise InvalidRequest(f"module must be one of: {', '.join(analyzers.MODULES)}.")
-    available, reason = modules.availability(module)
+    available, reason = modules.availability(module, check_connection=True)
     if not available:
         raise Conflict(f"The {module} module is not available: {reason}")
     if module == "dynamic" and confirm_execution is not True:
