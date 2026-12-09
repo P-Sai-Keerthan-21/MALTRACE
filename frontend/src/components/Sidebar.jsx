@@ -1,37 +1,37 @@
 import React from 'react';
-import { 
-  LayoutDashboard, 
-  Binary, 
-  Cpu, 
-  History, 
-  Globe2, 
-  Settings, 
-  ChevronLeft, 
-  ChevronRight, 
-  ShieldCheck
+import {
+  LayoutDashboard,
+  Binary,
+  Cpu,
+  History,
+  Globe2,
+  Settings,
+  ChevronLeft,
+  ChevronRight,
+  ShieldCheck,
+  Network,
+  HardDrive,
+  FileText
 } from 'lucide-react';
 
-export default function Sidebar({ activeTab, setActiveTab, collapsed, setCollapsed, mobileOpen = false, onCloseMobile, health }) {
+export default function Sidebar({ activeTab, setActiveTab, collapsed, setCollapsed, mobileOpen = false, onCloseMobile, health, healthState = 'checking' }) {
   const navItems = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     { id: 'static', label: 'Static Analysis', icon: Binary },
-    { 
-      id: 'dynamic', 
-      label: 'Dynamic Analysis', 
-      icon: Cpu, 
-      badge: 'Coming Soon', 
-      badgeColor: 'text-amber-400 bg-amber-500/10 border-amber-500/30' 
-    },
+    { id: 'network', label: 'Network Analysis', icon: Network },
+    { id: 'disk', label: 'Disk Forensics', icon: HardDrive },
+    { id: 'dynamic', label: 'Dynamic Analysis', icon: Cpu },
     { id: 'history', label: 'Investigation History', icon: History },
-    { 
-      id: 'threat-intel', 
-      label: 'Threat Intelligence', 
-      icon: Globe2, 
-      badge: 'Coming Soon', 
-      badgeColor: 'text-sky-400 bg-sky-500/10 border-sky-500/30' 
-    },
+    { id: 'threat-intel', label: 'IOC Intelligence', icon: Globe2 },
+    { id: 'reports', label: 'Cases & Reports', icon: FileText },
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
+
+  const status = {
+    online: { label: 'SERVER ONLINE', dot: 'bg-emerald-400 animate-pulse' },
+    offline: { label: 'SERVER UNREACHABLE', dot: 'bg-rose-500' },
+    checking: { label: 'CHECKING SERVER', dot: 'bg-slate-500' },
+  }[healthState] || { label: 'CHECKING SERVER', dot: 'bg-slate-500' };
 
   return (
     <>
@@ -42,7 +42,7 @@ export default function Sidebar({ activeTab, setActiveTab, collapsed, setCollaps
           aria-hidden="true"
         />
       )}
-      <aside 
+      <aside
         aria-label="Primary Navigation"
         className={`fixed top-0 left-0 bottom-0 z-30 flex flex-col bg-[#0b101b] border-r border-slate-800/80 transition-all duration-300 ${
           collapsed ? 'md:w-20' : 'md:w-64'
@@ -66,7 +66,7 @@ export default function Sidebar({ activeTab, setActiveTab, collapsed, setCollaps
           )}
         </div>
 
-        <button 
+        <button
           onClick={() => setCollapsed(!collapsed)}
           className="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-slate-800/60 transition-colors"
           title={collapsed ? "Expand Sidebar" : "Collapse Sidebar"}
@@ -92,10 +92,10 @@ export default function Sidebar({ activeTab, setActiveTab, collapsed, setCollaps
               }`}
               title={collapsed ? item.label : undefined}
             >
-              <Icon 
+              <Icon
                 className={`w-4 h-4 shrink-0 transition-colors ${
                   isActive ? 'text-cyan-400' : 'text-slate-400 group-hover:text-slate-200'
-                } ${collapsed ? 'mx-auto' : 'mr-3'}`} 
+                } ${collapsed ? 'mx-auto' : 'mr-3'}`}
               />
               {!collapsed && (
                 <div className="flex-1 flex items-center justify-between text-left truncate">
@@ -118,27 +118,24 @@ export default function Sidebar({ activeTab, setActiveTab, collapsed, setCollaps
           <div className="rounded-lg p-2.5 bg-slate-900/80 border border-slate-800/80">
             <div className="flex items-center justify-between mb-1.5">
               <span className="text-[11px] font-semibold text-slate-300 flex items-center">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse mr-2" />
-                ENGINE ONLINE
-              </span>
-              <span className="text-[10px] font-mono text-slate-500">
-                PORT 8000
+                <span className={`w-2 h-2 rounded-full mr-2 ${status.dot}`} />
+                {status.label}
               </span>
             </div>
             <div className="text-[10px] text-slate-400 space-y-0.5 font-mono">
               <div className="flex justify-between">
-                <span>YARA Rules:</span>
-                <span className="text-cyan-400">{health?.yara_rules_loaded ?? '23'} rules</span>
+                <span>YARA rule files:</span>
+                <span className="text-cyan-400">{health?.yara_rules_loaded ?? '-'}</span>
               </div>
               <div className="flex justify-between">
                 <span>Engine:</span>
-                <span className="text-slate-300">Static v1.0.0</span>
+                <span className="text-slate-300">{health?.version ? `v${health.version}` : '-'}</span>
               </div>
             </div>
           </div>
         ) : (
-          <div className="flex justify-center" title="Engine Status: Online">
-            <div className="w-3 h-3 rounded-full bg-emerald-400 animate-pulse" />
+          <div className="flex justify-center" title={status.label}>
+            <div className={`w-3 h-3 rounded-full ${status.dot}`} />
           </div>
         )}
       </div>

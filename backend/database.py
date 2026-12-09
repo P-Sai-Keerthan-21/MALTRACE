@@ -4,6 +4,7 @@ from contextlib import contextmanager, nullcontext
 from typing import Dict, Any, List, Optional, Iterator
 from datetime import datetime, timezone
 from . import migrations
+from .analyzers.result import hide_report_paths
 from .config import DATABASE_PATH
 from .logging_config import logger
 
@@ -265,7 +266,8 @@ def get_investigation_by_id(investigation_id: str) -> Optional[Dict[str, Any]]:
         if not row:
             return None
         res = dict(row)
-        res["report"] = json.loads(res["report_json"])
+        # Records stored before messages were cleaned may still name server paths
+        res["report"] = hide_report_paths(json.loads(res["report_json"]))
         del res["report_json"]
         return res
 
@@ -438,6 +440,12 @@ def get_stats() -> Dict[str, Any]:
         """)
         recent_investigations = [dict(r) for r in cursor.fetchall()]
 
+        jobs_by_module = {module: 0 for module in ("static", "network", "disk", "dynamic")}
+        for module, count in conn.execute("SELECT module, COUNT(*) FROM analysis_jobs GROUP BY module"):
+            jobs_by_module[module] = count
+        active_jobs = conn.execute(
+            "SELECT COUNT(*) FROM analysis_jobs WHERE status IN ('queued', 'running')").fetchone()[0]
+
         return {
             "total_samples": total_samples,
             "malicious_samples": malicious_samples,
@@ -445,6 +453,8 @@ def get_stats() -> Dict[str, Any]:
             "pending_investigations": 0,
             "type_breakdown": type_breakdown,
             "recent_investigations": recent_investigations,
+            "jobs_by_module": jobs_by_module,
+            "active_jobs": active_jobs,
         }
 
 

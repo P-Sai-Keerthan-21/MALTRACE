@@ -5,18 +5,24 @@ export default function Header({ activeTab, onNewAnalysis, onRefresh, user, onLo
   const titles = {
     overview: 'Investigation Overview',
     static: 'Static Malware Analysis',
+    network: 'Network Capture Analysis',
+    disk: 'Disk Image Forensics',
     dynamic: 'Dynamic Sandbox Analysis',
     history: 'Investigation History',
-    'threat-intel': 'Threat Intelligence Feeds',
+    'threat-intel': 'Indicator Intelligence',
+    reports: 'Cases & Reports',
     settings: 'Engine & Platform Settings',
   };
 
   const breadcrumbs = {
     overview: ['SOC Operations', 'Dashboard'],
     static: ['Triage & Forensics', 'Static Disassembly'],
+    network: ['Triage & Forensics', 'Packet Captures'],
+    disk: ['Triage & Forensics', 'Disk Images'],
     dynamic: ['Behavioral Telemetry', 'Isolated Sandbox'],
     history: ['Evidence Vault', 'Forensic Records'],
-    'threat-intel': ['Intel Sharing', 'STIX / TAXII'],
+    'threat-intel': ['Threat Intelligence', 'Indicators'],
+    reports: ['Investigations', 'Cases & Reports'],
     settings: ['Platform', 'Configuration'],
   };
 

@@ -26,4 +26,6 @@ def _sandbox() -> Tuple[bool, str]:
         usable = False
     if not usable or (settings.SANDBOX_CA_BUNDLE and not Path(settings.SANDBOX_CA_BUNDLE).is_file()):
         return False, "The sandbox settings are invalid."
+    if url.scheme != "https" and settings.ENVIRONMENT.strip().lower() == "production":
+        return False, "In production the sandbox address must use https: the token and samples are sent to it."
     return True, ""

@@ -1,7 +1,7 @@
 # MALTRACE Integration Architecture (Phase 2)
 
 **Date:** 2026-12-08  
-**Status:** Approved design, being implemented. Phase 3 is done: evidence, jobs and audit; network; disk; dynamic; threat intelligence and reporting. Section 20 lists what exists and where it differs. The dashboard (Phase 5) has no view for the new parts yet.  
+**Status:** Approved design, being implemented. Phase 3 is done: evidence, jobs and audit; network; disk; dynamic; threat intelligence and reporting. Phases 5 (dashboard), 6 (workflow verification) and 7 (security review) are done. Section 20 lists what exists and where it differs.  
 **Builds on:** [INTEGRATION_AUDIT.md](INTEGRATION_AUDIT.md), approved with its recommendations (no CAPE server assumed, host-monitoring features dropped, `pytsk3` disk module only, 1 GB disk image limit, `dpkt` and `pytsk3` may be installed in Phase 3).
 
 ---
@@ -556,7 +556,7 @@ New modules: `backend/errors.py`, `audit.py`, `upload_guard.py`, `routers/`.
 - One thread submits and polls: a slow sandbox delays other dynamic jobs, not local ones.
 - Cancelling a job, and deleting the task or sample on the CAPE host, are not implemented.
 - Screenshots, memory dumps, the capture CAPE records and API call arguments are not imported.
-- The dashboard has no view for dynamic analysis yet (Phase 5).
+- The dashboard had no view for dynamic analysis at this step (added in Phase 5).
 
 ### Phase 3 step 5: threat intelligence and reporting
 
@@ -582,3 +582,95 @@ New modules: `backend/errors.py`, `audit.py`, `upload_guard.py`, `routers/`.
 - The CAPE signature mappings have not been seen on a real sandbox.
 - `GET /api/jobs/{id}/result` and the original analysis routes still return static engine error messages unchanged, which can include a server path.
 - No STIX/TAXII export and no PDF (print the HTML).
+
+### Phase 5: dashboard
+
+**Implemented:** views for network analysis, disk forensics, dynamic analysis (replacing its placeholder), indicators (replacing the threat-intelligence placeholder and its sample STIX object) and cases and reports; module status and job counts on the overview; module status and upload limits in settings; a sidebar status that follows `/api/health`. Shared pieces: `EvidenceUpload`, `JobParts` (status, polling, findings, indicators, warnings), `ui.jsx` (panels, tables, pager, loading, empty and error states) and `hooks/useApi.js`. The static analysis and history views are unchanged. No new packages.
+
+**Server additions:** `/api/health` gains `upload_limits_bytes` (per kind) and `/api/stats` gains `jobs_by_module` and `active_jobs`.
+
+**As built, beyond section 15:**
+
+| Point | Built |
+| :--- | :--- |
+| Uploads in the network and disk views | Sent with the view's kind, so a capture or image with an unusual name is treated as the analyst intends. The upload area is hidden when the module cannot run |
+| Dynamic analysis | The analyst picks a file uploaded for static analysis, ticks a confirmation, then starts the run; the button stays disabled until then |
+| Adding evidence to a case | From the case page, with the server choosing the module from the content. Static analysis view uploads still create their own case, as before |
+| Values shown that were hardcoded before | Overview module list, sidebar status and rule-file count, settings upload limit and rule files now come from the server. The "pending" count is jobs queued or running |
+| Report downloads | Fetched with the session token and saved under the server's own file name |
+
+**Checked:** in a browser against a real server on scratch data: every new view, an upload from the network view, indicator search and sightings, case assessment, report generation and both downloads, a dynamic run against a stand-in sandbox (not CAPE), and the disk view against a Linux server in Docker analysing a generated FAT16 image. Phone-width layout of the new views.
+
+**Known limits:**
+
+- There are no automated frontend tests: the project has no frontend test tooling, and none was added. The views were checked by hand as above.
+- On a phone-width screen the existing top header is wider than the screen (the logout button sits past the edge). This predates Phase 5.
+- Lists refresh when a job the view started finishes; jobs started elsewhere appear after Refresh.
+- Static engine settings shown in Settings other than the upload limit (time budget, entropy threshold and so on) are still fixed text, as before.
+
+### Phase 6: unified workflow
+
+**Module inputs and requirements.** Not every module runs on every upload. The server picks the automatic module from the file's content (captures by their magic bytes, disk images by a `.dd`, `.img` or `.raw` name, everything else is a file), or from the `kind` the client sends.
+
+| Module | Accepts | Runs | Needs | Limits (defaults) |
+| :--- | :--- | :--- | :--- | :--- |
+| Static | Any file (PE, ELF, PDF, APK, ZIP and others are parsed; anything else gets hashes, strings and YARA) | Automatically for files; on request for any submission | Nothing extra | `MAX_UPLOAD_SIZE_BYTES` 100 MB; the engine's own time budget |
+| Network | PCAP or PCAPNG | Automatically for captures; on request for any submission (a file that is not a capture fails its job with a plain message) | `dpkt` | `MAX_PCAP_SIZE_BYTES` 200 MB; `NETWORK_TIMEOUT_SECONDS` 300; `NETWORK_MAX_PACKETS`; child process with `WORKER_MEMORY_LIMIT_MB` |
+| Disk | RAW disk images | Automatically for disk images; on request for files too (an image with another name) | `pytsk3` loading on the server (Linux in practice) | `MAX_DISK_IMAGE_SIZE_BYTES` 1 GB; `DISK_TIMEOUT_SECONDS` 1800; child process |
+| Dynamic | Ordinary files only, never captures or images | Only on request with `confirm_execution: true`; never automatically | A CAPEv2 server configured with the `SANDBOX_*` settings | `SANDBOX_MAX_FILE_BYTES` 100 MB; `SANDBOX_TIMEOUT_SECONDS` 120 run time; `SANDBOX_MAX_WAIT_SECONDS` 1800 |
+
+**The 15 steps of the requested workflow, as built:**
+
+| Step | How |
+| :--- | :--- |
+| 1-3 Upload, validate, SHA-256 | `POST /api/evidence`: size limit per kind while streaming, empty files refused, SHA-256, SHA-1 and MD5 computed while storing |
+| 4 Case | `case_id` in the upload, or a new case named after the file |
+| 5 Store | Content-addressed, read-only, under `data/evidence/`; never served or executed |
+| 6 Job | One job per module run, with status, stage, requester and times |
+| 7 Static | Automatic for files |
+| 8 Dynamic | Explicit request with confirmation. "Or configured" (running every upload in the sandbox automatically) was not built: the approved design requires a person to confirm each run |
+| 9 Network | Automatic for captures; traffic seen in the sandbox is imported with the dynamic result |
+| 10 Disk | Automatic for disk images where the module is available |
+| 11 Normalise and correlate | Every module's output is a `ModuleResult`; indicators, YARA matches and mappings go to shared tables keyed by job, submission and case |
+| 12 IOCs | One `iocs` row per indicator, with every sighting. A SHA-256 indicator that equals a stored evidence file is linked to it (`stored_evidence` on `GET /api/iocs/{id}`, added in this phase) |
+| 13 ATT&CK | Reviewed table; `capability` for static rules, `observed` for traffic and sandbox findings |
+| 14 Explainable risk | The case verdict with its reasons and coverage. No numeric score, as decided in the design |
+| 15 Report | `POST /api/cases/{id}/reports`, JSON and HTML |
+
+**Checked:** `tests_phase6_workflow.py` takes one case through the HTTP API: a file, a capture and (on Linux) a generated disk image uploaded into it, a confirmed sandbox run answered by a stand-in for CAPE, then indicators seen by two modules, the hash link, ATT&CK mappings from three modules, the assessment, both report formats and the audit trail. On Windows the disk part is skipped inside the test, because the module is unavailable there. The original upload route is checked to feed the same indicator store.
+
+**Not built in this phase:**
+
+- Requests for network analysis of a file that is not a capture are still accepted and fail as a job, as before (an existing test relies on it).
+- Automatic sandbox submission, as above.
+- A sandbox run uses the stand-in in tests; it has not run against a real CAPE.
+
+### Phase 7: security review
+
+Each requirement was checked against the code. Five gaps were found and fixed test-first (`tests_phase7_security.py`, and three checks added to the real-server script).
+
+| Requirement | Control | Where it is tested |
+| :--- | :--- | :--- |
+| File validation | Kind from content (capture magic) or name (disk images); empty files refused; each parser treats input as hostile and returns an error result instead of raising | `tests_phase3_core.py`, `tests_phase3_network.py`, `tests_phase3_disk.py`, `tests_phase3_dynamic.py` |
+| File size limits | Per kind while streaming. **Fixed:** the original `/api/analyze` route now also refuses a missing or invalid token, or a declared size over its limit, before reading the body | `tests_phase3_api.py`, `tests_phase7_security.py`, real-server checks |
+| Path traversal | Content-addressed storage; generated names for extraction; quarantine references checked for containment | `tests_phase1_1_fixes.py`, `tests_phase3_core.py` |
+| Safe evidence storage | Read-only, hash-named, never served; purge by administrators only | `tests_phase3_core.py` |
+| Authentication and authorisation | Every route listed and checked for 401 and, where destructive, 403 | `tests_phase1_hardening.py`, `tests_phase3_api.py` |
+| Audit logging | Append-only table (update and delete triggers) | `tests_phase3_core.py`, `tests_phase4_migrations.py` |
+| API input validation | Pydantic models, bounded pages and string lengths, strict booleans for `confirm_execution` | `tests_phase3_api.py`, `tests_phase3_intel.py` |
+| Restricted execution | Parsers of captures, images and sandbox reports run in child processes with memory and time limits; same OS user, so containment only | `tests_phase3_core.py` |
+| Timeouts and resource limits | Per module (section 7); packet, connection, entry, report-size and task caps | module tests |
+| Network isolation for execution | Nothing runs on the host; CAPE gets an explicit route (`none` by default). **Fixed:** in production the sandbox address must use https | `tests_phase3_dynamic.py`, `tests_phase7_security.py` |
+| Safe cleanup | Work folders removed per job and at start-up; extracted files deleted | `tests_phase3_core.py`, `tests_phase3_disk.py` |
+| No internal details exposed | **Fixed:** static engine messages could quote the stored file's server path; they are cleaned when written and when older records are read. **Fixed:** protective headers and a Content Security Policy on every response; interactive API documentation is off in production | `tests_phase7_security.py`, `tests_phase3_dynamic.py` |
+| Abuse | Login, upload, job request and **(fixed)** report generation are rate limited per client address | `tests_phase1_hardening.py`, `tests_phase7_security.py` |
+
+**Remaining risks (not fixed):**
+
+- The access token is kept in the browser's `localStorage`, as before; a cross-site scripting flaw could read it. The new Content Security Policy and React's escaping reduce that risk; moving to an `HttpOnly` cookie would change the login flow and was not done.
+- `GET /api/analyses/{id}` still returns `quarantine_path`, the quarantine copy's own file name without any folder. Existing tests rely on it.
+- In development, `SANDBOX_API_URL` may use http, which sends the token and samples unencrypted.
+- Network results show URLs as captured, including query strings that can hold sensitive values.
+- One server process: the rate limiter and job queue are in memory or in SQLite, not shared across processes.
+- Dependencies were not checked against vulnerability databases: that sends the project's dependency list to an outside service and was not run without your approval.
+- On a phone-width screen the top header overflows (layout only).

@@ -7,20 +7,35 @@ import {
   ArrowRight, 
   Binary, 
   Cpu, 
-  Globe2, 
   CheckCircle2, 
   Play,
-  FileCode
+  FileCode,
+  Network,
+  HardDrive,
+  FileText,
+  XCircle
 } from 'lucide-react';
+import { fetchCases, fetchModules } from '../api';
+import { useApi } from '../hooks/useApi';
 import { VerdictBadge, FileTypeBadge } from '../components/Badge';
 import { formatBytes, formatDate, truncateHash } from '../utils';
+
+const MODULE_LABELS = {
+  static: 'Static Analysis',
+  network: 'Network Captures',
+  disk: 'Disk Images',
+  dynamic: 'Dynamic Sandbox',
+};
 
 export default function OverviewView({ stats, onNavigate, onSelectInvestigation, bundledSamples, onRunSample, isLoadingSample }) {
   const recent = stats?.recent_investigations || [];
   const total = stats?.total_samples ?? 0;
   const malicious = stats?.malicious_samples ?? 0;
   const clean = stats?.clean_samples ?? 0;
-  const pending = stats?.pending_investigations ?? 0;
+  const active = stats?.active_jobs ?? 0;
+  const byModule = stats?.jobs_by_module || {};
+  const modules = useApi(fetchModules, []);
+  const cases = useApi(() => fetchCases({ limit: 5 }), []);
 
   return (
     <div className="space-y-8 max-w-7xl mx-auto">
@@ -65,41 +80,28 @@ export default function OverviewView({ stats, onNavigate, onSelectInvestigation,
             </div>
           </div>
 
-          {/* Quick Capability Matrix */}
+          {/* Module availability, as reported by the server */}
           <div className="bg-[#090e18]/80 border border-slate-800/80 rounded-xl p-4.5 space-y-2.5 text-xs font-mono shrink-0 lg:w-72">
             <span className="text-slate-400 font-sans font-semibold uppercase text-[11px] block tracking-wider">
-              Active Milestone Capabilities
+              Analysis Modules on This Server
             </span>
-            <div className="flex items-center justify-between text-slate-300">
-              <span className="flex items-center text-cyan-400">
-                <CheckCircle2 className="w-3.5 h-3.5 mr-1.5 text-emerald-400" /> Static Disassembly
-              </span>
-              <span className="text-[10px] text-emerald-400 bg-emerald-950/60 px-1.5 py-0.5 rounded border border-emerald-800/40">ONLINE</span>
-            </div>
-            <div className="flex items-center justify-between text-slate-300">
-              <span className="flex items-center text-cyan-400">
-                <CheckCircle2 className="w-3.5 h-3.5 mr-1.5 text-emerald-400" /> YARA Matching (23 Rules)
-              </span>
-              <span className="text-[10px] text-emerald-400 bg-emerald-950/60 px-1.5 py-0.5 rounded border border-emerald-800/40">ONLINE</span>
-            </div>
-            <div className="flex items-center justify-between text-slate-300">
-              <span className="flex items-center text-cyan-400">
-                <CheckCircle2 className="w-3.5 h-3.5 mr-1.5 text-emerald-400" /> IOC & String Extraction
-              </span>
-              <span className="text-[10px] text-emerald-400 bg-emerald-950/60 px-1.5 py-0.5 rounded border border-emerald-800/40">ONLINE</span>
-            </div>
-            <div className="flex items-center justify-between text-slate-500">
-              <span className="flex items-center">
-                <Cpu className="w-3.5 h-3.5 mr-1.5 text-amber-500/70" /> Dynamic VM Sandbox
-              </span>
-              <span className="text-[10px] text-amber-400 bg-amber-950/40 px-1.5 py-0.5 rounded border border-amber-800/40">MILESTONE 2</span>
-            </div>
-            <div className="flex items-center justify-between text-slate-500">
-              <span className="flex items-center">
-                <Globe2 className="w-3.5 h-3.5 mr-1.5 text-sky-500/70" /> STIX 2.1 / TAXII Feed
-              </span>
-              <span className="text-[10px] text-sky-400 bg-sky-950/40 px-1.5 py-0.5 rounded border border-sky-800/40">MILESTONE 3</span>
-            </div>
+            {modules.loading && <div className="text-slate-500">Checking...</div>}
+            {modules.error && <div className="text-rose-400">Module status could not be loaded.</div>}
+            {modules.data?.map((m) => (
+              <div key={m.name} className="flex items-center justify-between text-slate-300" title={m.reason || undefined}>
+                <span className={`flex items-center ${m.available ? 'text-cyan-400' : 'text-slate-500'}`}>
+                  {m.available
+                    ? <CheckCircle2 className="w-3.5 h-3.5 mr-1.5 text-emerald-400" />
+                    : <XCircle className="w-3.5 h-3.5 mr-1.5 text-slate-500" />}
+                  {MODULE_LABELS[m.name] || m.name}
+                </span>
+                <span className={`text-[10px] px-1.5 py-0.5 rounded border ${m.available
+                  ? 'text-emerald-400 bg-emerald-950/60 border-emerald-800/40'
+                  : 'text-slate-400 bg-slate-900 border-slate-700'}`}>
+                  {m.available ? 'AVAILABLE' : 'NOT SET UP'}
+                </span>
+              </div>
+            ))}
           </div>
         </div>
       </div>
@@ -168,19 +170,62 @@ export default function OverviewView({ stats, onNavigate, onSelectInvestigation,
           {/* Pending Investigations */}
           <div className="p-5 rounded-xl bg-[#0c1220] border border-slate-800/80 shadow-lg relative overflow-hidden group hover:border-slate-700 transition-colors">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-mono uppercase text-slate-400">Pending Triage</span>
+              <span className="text-xs font-mono uppercase text-slate-400">Analyses in Progress</span>
               <div className="w-8 h-8 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-center text-slate-400">
                 <Clock className="w-4 h-4" />
               </div>
             </div>
             <div className="mt-3 flex items-baseline space-x-2">
-              <span className="text-3xl font-bold font-mono text-slate-300">{pending}</span>
-              <span className="text-xs text-slate-500 font-mono">queued</span>
+              <span className="text-3xl font-bold font-mono text-slate-300">{active}</span>
+              <span className="text-xs text-slate-500 font-mono">queued or running</span>
             </div>
             <span className="text-[11px] text-slate-500 font-mono mt-2 block">
-              Automated synchronous processing
+              Jobs of every module
             </span>
           </div>
+        </div>
+      </div>
+
+      {/* Analysis jobs per module and recent cases */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="p-5 rounded-xl bg-[#0c1220] border border-slate-800/80 space-y-3">
+          <h2 className="text-sm font-semibold text-slate-200 tracking-wider uppercase font-mono">Analyses by Module</h2>
+          <div className="grid grid-cols-2 gap-2.5">
+            {[['static', Binary], ['network', Network], ['disk', HardDrive], ['dynamic', Cpu]].map(([name, Icon]) => (
+              <button key={name} type="button" onClick={() => onNavigate(name)}
+                className="p-3 rounded-lg bg-slate-900/80 border border-slate-800 hover:border-cyan-800/80 text-left cursor-pointer">
+                <div className="flex items-center justify-between text-[11px] font-mono uppercase text-slate-400">
+                  <span>{MODULE_LABELS[name]}</span><Icon className="w-3.5 h-3.5" />
+                </div>
+                <div className="text-xl font-bold font-mono text-white mt-1">{byModule[name] ?? 0}</div>
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="p-5 rounded-xl bg-[#0c1220] border border-slate-800/80 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-slate-200 tracking-wider uppercase font-mono">Recent Cases</h2>
+            <button type="button" onClick={() => onNavigate('reports')}
+              className="text-xs text-cyan-400 hover:text-cyan-300 font-mono flex items-center space-x-1 cursor-pointer">
+              <span>Cases & reports</span><ArrowRight className="w-3 h-3" />
+            </button>
+          </div>
+          {cases.loading && <div className="text-xs text-slate-500">Loading...</div>}
+          {cases.error && <div className="text-xs text-rose-400">Cases could not be loaded.</div>}
+          {cases.data && cases.data.items.length === 0 && <div className="text-xs text-slate-500">No cases yet.</div>}
+          <ul className="space-y-1.5">
+            {cases.data?.items.map((c) => (
+              <li key={c.id} className="flex items-center justify-between text-xs p-2 rounded-lg bg-slate-900/70 border border-slate-800">
+                <span className="flex items-center space-x-2 min-w-0">
+                  <FileText className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                  <span className="truncate text-slate-200">{c.title}</span>
+                </span>
+                <span className="text-[10px] font-mono text-slate-500 shrink-0 ml-2">
+                  {c.submission_count} file(s) · {formatDate(c.created_at)}
+                </span>
+              </li>
+            ))}
+          </ul>
         </div>
       </div>
 

@@ -1,201 +1,195 @@
-import React from 'react';
-import { 
-  Cpu, 
-  Workflow, 
-  Activity, 
-  HardDrive, 
-  FileTerminal, 
-  Network, 
-  ArrowRight,
-  Server,
-  Lock
-} from 'lucide-react';
+import React, { useState } from 'react';
+import { Cpu, FileWarning, Globe, Play, Radar, ShieldAlert, TerminalSquare } from 'lucide-react';
+import { fetchJobs, requestJob } from '../api';
+import {
+  Findings, IndicatorTable, JobResult, ModuleStatus, RecentJobs, ResultNotes,
+} from '../components/JobParts';
+import { VerdictBadge } from '../components/Badge';
+import { DataTable, ErrorState, LoadingState, Notice, Pager, Panel, Stat, ViewHeader } from '../components/ui';
+import { buttonPrimary, cellText } from '../components/styles';
+import { useApi, useModule } from '../hooks/useApi';
+import { formatDate, truncateHash } from '../utils';
+
+function List({ title, items }) {
+  if (!items?.length) return null;
+  return (
+    <div>
+      <div className="text-[11px] font-mono uppercase text-slate-500 mb-1">{title} ({items.length})</div>
+      <ul className="text-xs font-mono text-slate-300 space-y-0.5 max-h-48 overflow-y-auto break-all">
+        {items.map((item, i) => <li key={i}>{item}</li>)}
+      </ul>
+    </div>
+  );
+}
+
+function Task({ task, index }) {
+  return (
+    <Panel title={`Sandbox task ${index + 1}`} icon={Cpu}>
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <Stat label="Sandbox score" value={task.sandbox_score} />
+        <Stat label="Processes" value={task.process_count} />
+        <Stat label="Run time" value={task.duration_seconds != null ? `${task.duration_seconds} s` : null} />
+        <Stat label="Guest" value={[task.platform, task.package].filter(Boolean).join(' / ') || null} />
+      </div>
+      {task.families?.length > 0 && (
+        <Notice tone="warn">Families detected: {task.families.join(', ')}</Notice>
+      )}
+      <DataTable
+        rows={task.processes}
+        rowKey={(p, i) => `${p.pid}-${i}`}
+        empty="No process activity was recorded."
+        columns={[
+          { key: 'pid', label: 'PID', className: 'font-mono' },
+          { key: 'parent_pid', label: 'Parent', className: 'font-mono' },
+          { key: 'name', label: 'Process', className: 'font-mono text-slate-200' },
+          { key: 'command_line', label: 'Command line', className: 'font-mono break-all' },
+          { key: 'api_calls', label: 'API calls' },
+        ]}
+      />
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <List title="Commands run" items={task.commands} />
+        <List title="Files written" items={task.files_written} />
+        <List title="Files deleted" items={task.files_deleted} />
+        <List title="Registry keys written" items={task.registry_written} />
+        <List title="Registry keys deleted" items={task.registry_deleted} />
+        <List title="Mutexes" items={task.mutexes} />
+        <List title="Services created" items={task.services_created} />
+        <List title="Services started" items={task.services_started} />
+        <List title="Domains" items={task.domains} />
+        <List title="HTTP requests" items={task.http?.map((h) => `${h.method || ''} ${h.url}`)} />
+        <List title="Connections" items={task.connections?.map((c) => `${c.protocol} ${c.address}:${c.port ?? ''}`)} />
+        <List title="Dropped files" items={task.dropped_files?.map((f) => `${f.name || '(no name)'} ${f.sha256 ? truncateHash(f.sha256) : ''}`)} />
+        <List title="Extracted payloads" items={task.payloads?.map((p) => `${p.type || 'payload'} ${p.sha256 ? truncateHash(p.sha256) : ''}${p.yara?.length ? ` [${p.yara.join(', ')}]` : ''}`)} />
+        <List title="Malware configurations found" items={task.config_families} />
+      </div>
+    </Panel>
+  );
+}
+
+function DynamicResult({ result }) {
+  const details = result.details || {};
+  return (
+    <div className="space-y-4">
+      <Notice>
+        Sample network route in the sandbox: <span className="font-mono">{cellText(details.network_route)}</span>.
+        {' '}{details.task_count > (details.tasks?.length || 0) && `${details.task_count - details.tasks.length} task(s) produced no usable report.`}
+      </Notice>
+      <Panel title="Findings" icon={Radar}><Findings findings={result.findings} /></Panel>
+      {(details.tasks || []).map((task, index) => <Task key={index} task={task} index={index} />)}
+      <Panel title="Indicators" icon={Globe}><IndicatorTable indicators={result.indicators} /></Panel>
+      <ResultNotes result={result} />
+    </div>
+  );
+}
+
+/** Files already analysed statically; dynamic analysis runs on one of their submissions. */
+function SubmissionPicker({ onRequested }) {
+  const [offset, setOffset] = useState(0);
+  const [chosen, setChosen] = useState(null);
+  const [confirmed, setConfirmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const limit = 10;
+  const files = useApi(() => fetchJobs({ module: 'static', limit, offset }), [offset]);
+
+  const start = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const job = await requestJob(chosen.submission_id, 'dynamic', true);
+      setChosen(null);
+      setConfirmed(false);
+      onRequested(job.id);
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (files.loading && !files.data) return <LoadingState />;
+  if (files.error) return <ErrorState error={files.error} onRetry={files.reload} />;
+  return (
+    <div className="space-y-3">
+      <p className="text-xs text-slate-400">
+        Choose a file that was uploaded for static analysis. Files must be uploaded first, so they are hashed and
+        stored before anything is sent to the sandbox.
+      </p>
+      <DataTable
+        rows={files.data.items}
+        rowKey={(job) => job.id}
+        selectedKey={chosen?.id}
+        onRowClick={(job) => { setChosen(job); setConfirmed(false); setError(null); }}
+        empty="No files have been uploaded yet. Upload one in Static Analysis first."
+        columns={[
+          { key: 'file_name', label: 'File', className: 'font-medium text-slate-200 max-w-[16rem] truncate' },
+          { key: 'sha256', label: 'SHA256', className: 'font-mono', render: (job) => truncateHash(job.sha256) },
+          { key: 'verdict', label: 'Static verdict', render: (job) => (job.verdict ? <VerdictBadge verdict={job.verdict} size="sm" /> : '-') },
+          { key: 'created_at', label: 'Uploaded', render: (job) => formatDate(job.created_at) },
+        ]}
+      />
+      <Pager total={files.data.total} limit={limit} offset={offset} onChange={setOffset} />
+      {chosen && (
+        <div className="p-4 rounded-xl border border-amber-800/60 bg-amber-950/20 space-y-3">
+          <div className="flex items-start space-x-2 text-xs text-amber-100">
+            <ShieldAlert className="w-4 h-4 shrink-0 text-amber-400 mt-px" />
+            <div className="space-y-1">
+              <div className="font-semibold">"{chosen.file_name}" will be executed in the sandbox.</div>
+              <div>
+                The file is sent to the CAPE sandbox configured on this server and run in its virtual machine. It is
+                never run on this machine. Whether the virtual machine can reach the internet depends on the sandbox
+                host's setup, which this platform cannot check.
+              </div>
+            </div>
+          </div>
+          <label className="flex items-center space-x-2 text-xs text-slate-200 cursor-pointer">
+            <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)}
+              className="accent-cyan-500" />
+            <span>I understand that this file will be executed in the sandbox.</span>
+          </label>
+          <button type="button" className={buttonPrimary} disabled={!confirmed || busy} onClick={start}>
+            <Play className="w-4 h-4" /><span>{busy ? 'Sending...' : 'Run in the sandbox'}</span>
+          </button>
+        </div>
+      )}
+      {error && <ErrorState error={error} />}
+    </div>
+  );
+}
 
 export default function DynamicAnalysisView() {
-  const plannedCapabilities = [
-    {
-      title: 'CAPE Sandbox Orchestration',
-      desc: 'Automated detonation in isolated guest environments with anti-evasion countermeasures and payload extraction.',
-      icon: Server,
-      badge: 'QEMU / KVM'
-    },
-    {
-      title: 'Process & API Hooking Telemetry',
-      desc: 'Real-time monitoring of Native Windows APIs, code injection (process hollowing, reflective DLLs), and thread manipulation.',
-      icon: Activity,
-      badge: 'Kernel Hook'
-    },
-    {
-      title: 'File System & Registry Tracking',
-      desc: 'Intercepts file creation, modification, ransomware encryption patterns, and Run/RunOnce registry persistence keys.',
-      icon: HardDrive,
-      badge: 'VFS Monitor'
-    },
-    {
-      title: 'Network Traffic & C2 Extraction',
-      desc: 'Full PCAP capture, DNS sinkholing, TLS traffic decryption via SSLKEYLOGFILE, and malicious IP/domain correlation.',
-      icon: Network,
-      badge: 'PCAP / C2'
-    },
-    {
-      title: 'Memory Volatility Analysis',
-      desc: 'Full guest RAM snapshots, process memory dumping, in-memory unpacker extraction, and YARA memory scans.',
-      icon: Cpu,
-      badge: 'Volatility 3'
-    },
-    {
-      title: 'Persistence Mechanism Audit',
-      desc: 'Scheduled tasks, WMI event subscriptions, startup folder shortcuts, and service installation detection.',
-      icon: Lock,
-      badge: 'Persistence'
-    }
-  ];
-
-  const workflowSteps = [
-    {
-      step: '01',
-      title: 'Sample Submission',
-      desc: 'Untrusted binary uploaded with quarantine verification and OS profile selection',
-      icon: FileTerminal,
-      color: 'from-blue-500 to-cyan-500'
-    },
-    {
-      step: '02',
-      title: 'Isolated Sandbox Detonation',
-      desc: 'Spun up in clean, snapshot-reverted Windows/Linux QEMU/KVM virtual machine',
-      icon: Server,
-      color: 'from-cyan-500 to-teal-500'
-    },
-    {
-      step: '03',
-      title: 'Behavior Telemetry',
-      desc: 'Agent hooks API calls, network packets, file writes, and registry modifications',
-      icon: Activity,
-      color: 'from-amber-500 to-orange-500'
-    },
-    {
-      step: '04',
-      title: 'Dynamic Forensics Synthesis',
-      desc: 'Correlates IoCs, generates MITRE ATT&CK mappings, and exports behavioral report',
-      icon: Workflow,
-      color: 'from-purple-500 to-pink-500'
-    }
-  ];
+  const module = useModule('dynamic');
+  const [jobId, setJobId] = useState(null);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   return (
-    <div className="space-y-8 max-w-7xl mx-auto">
-      {/* Top Banner Notice */}
-      <div className="rounded-2xl border border-amber-800/60 bg-gradient-to-br from-[#1c1407]/60 via-[#130f07]/80 to-[#0b101b] p-6 sm:p-8 shadow-xl relative overflow-hidden">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="space-y-2">
-            <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400 text-xs font-mono font-medium">
-              <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse mr-1" />
-              SCHEDULED FOR MILESTONE 2 • UNDER DEVELOPMENT
-            </div>
-            <h1 className="text-2xl font-bold text-white tracking-tight">
-              Dynamic Sandbox Malware Analysis
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-300 max-w-2xl leading-relaxed">
-              This module provides isolated execution telemetry, process tracing, network intercept, 
-              and memory forensics. Designed to seamlessly link with the current Static Analysis engine in the next development review.
-            </p>
-          </div>
-
-          <div className="p-3 rounded-xl bg-slate-900/80 border border-slate-800 text-xs font-mono text-slate-400 space-y-1 shrink-0">
-            <div>Engine Status: <span className="text-amber-400">Roadmap Milestone 2</span></div>
-            <div>Isolation Target: <span className="text-slate-300">KVM / QEMU / CAPE</span></div>
-            <div>Static Handoff: <span className="text-cyan-400">Architected & Ready</span></div>
-          </div>
-        </div>
-      </div>
-
-      {/* Architectural Workflow Diagram */}
-      <div className="p-6 rounded-2xl bg-[#0c1220] border border-slate-800 space-y-6">
-        <div>
-          <h2 className="text-sm font-semibold text-white tracking-wider uppercase font-mono flex items-center space-x-2">
-            <Workflow className="w-4 h-4 text-cyan-400" />
-            <span>Dynamic Sandbox Architecture & Execution Lifecycle</span>
-          </h2>
-          <p className="text-xs text-slate-400 mt-1">
-            Planned operational workflow connecting Static triage to Isolated Dynamic Detonation:
-          </p>
-        </div>
-
-        {/* Workflow Diagram Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 relative">
-          {workflowSteps.map((step, idx) => {
-            const Icon = step.icon;
-            return (
-              <div 
-                key={step.step}
-                className="p-5 rounded-xl bg-slate-900/80 border border-slate-800/80 relative flex flex-col justify-between group hover:border-slate-700 transition-colors"
-              >
-                {/* Step badge */}
-                <div className="flex items-center justify-between mb-4">
-                  <span className="text-[11px] font-mono font-bold text-cyan-400 px-2 py-0.5 rounded bg-cyan-950/60 border border-cyan-800/40">
-                    STEP {step.step}
-                  </span>
-                  <div className="w-8 h-8 rounded-lg bg-slate-800/80 flex items-center justify-center text-slate-300">
-                    <Icon className="w-4 h-4" />
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <h3 className="text-sm font-bold text-white tracking-tight">
-                    {step.title}
-                  </h3>
-                  <p className="text-xs text-slate-400 leading-relaxed">
-                    {step.desc}
-                  </p>
-                </div>
-
-                {/* Arrow indicator (for non-last items) */}
-                {idx < workflowSteps.length - 1 && (
-                  <div className="hidden md:block absolute -right-3 top-1/2 -translate-y-1/2 z-10 text-slate-600">
-                    <ArrowRight className="w-5 h-5 text-slate-500" />
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Planned Capabilities Grid */}
-      <div className="space-y-4">
-        <h2 className="text-sm font-semibold text-slate-200 tracking-wider uppercase font-mono">
-          Planned Dynamic Inspection Modules
-        </h2>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {plannedCapabilities.map((cap, i) => {
-            const Icon = cap.icon;
-            return (
-              <div 
-                key={i} 
-                className="p-5 rounded-xl bg-[#0c1220] border border-slate-800/80 hover:border-slate-700/80 transition-colors space-y-3"
-              >
-                <div className="flex items-center justify-between">
-                  <div className="w-9 h-9 rounded-lg bg-cyan-950/60 border border-cyan-800/40 flex items-center justify-center text-cyan-400">
-                    <Icon className="w-4 h-4" />
-                  </div>
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">
-                    {cap.badge}
-                  </span>
-                </div>
-
-                <h3 className="text-sm font-bold text-slate-100">
-                  {cap.title}
-                </h3>
-
-                <p className="text-xs text-slate-400 leading-relaxed">
-                  {cap.desc}
-                </p>
-              </div>
-            );
-          })}
-        </div>
-      </div>
+    <div className="space-y-6 max-w-7xl mx-auto">
+      <ViewHeader
+        title="Dynamic Sandbox Analysis"
+        description="Run a file in your own CAPEv2 sandbox and import what it did: processes, file and registry changes, network activity, signatures and family detections. Nothing is executed on the MALTRACE host."
+      />
+      <ModuleStatus module={module}
+        unavailableTitle="Dynamic analysis is not available: no sandbox is set up for this server." />
+      {module.available === false && (
+        <p className="text-xs text-slate-400">
+          An administrator can connect a CAPEv2 sandbox with the <span className="font-mono">SANDBOX_*</span> settings
+          in the server's <span className="font-mono">.env</span> file. Earlier sandbox results, if any, are listed below.
+        </p>
+      )}
+      {module.available && (
+        <Panel title="Choose a file to run" icon={FileWarning}>
+          <SubmissionPicker onRequested={(id) => { setJobId(id); setRefreshKey((k) => k + 1); }} />
+        </Panel>
+      )}
+      {jobId && <JobResult key={jobId} jobId={jobId} onFinished={() => setRefreshKey((k) => k + 1)}>{(result) => <DynamicResult result={result} />}</JobResult>}
+      <RecentJobs module="dynamic" selectedId={jobId} refreshKey={refreshKey} onOpen={setJobId}
+        title="Sandbox analyses" />
+      {!jobId && module.available && (
+        <p className="text-[11px] text-slate-500 flex items-center space-x-1.5">
+          <TerminalSquare className="w-3.5 h-3.5" />
+          <span>A sandbox run usually takes several minutes; this page follows it once started.</span>
+        </p>
+      )}
     </div>
   );
 }

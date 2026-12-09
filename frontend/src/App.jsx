@@ -7,6 +7,9 @@ import StaticAnalysisView from './views/StaticAnalysisView';
 import DynamicAnalysisView from './views/DynamicAnalysisView';
 import HistoryView from './views/HistoryView';
 import ThreatIntelView from './views/ThreatIntelView';
+import NetworkAnalysisView from './views/NetworkAnalysisView';
+import DiskForensicsView from './views/DiskForensicsView';
+import ReportsView from './views/ReportsView';
 import SettingsView from './views/SettingsView';
 
 import {
@@ -31,6 +34,7 @@ export default function App() {
 
   // Data states
   const [health, setHealth] = useState(null);
+  const [healthState, setHealthState] = useState('checking');
   const [stats, setStats] = useState(null);
   const [bundledSamples, setBundledSamples] = useState([]);
 
@@ -50,7 +54,8 @@ export default function App() {
   const loadInitialData = async () => {
     try {
       const [hData, sData, bSamples] = await Promise.all([
-        fetchHealth().catch(() => null),
+        fetchHealth().then((h) => { setHealthState('online'); return h; })
+          .catch(() => { setHealthState('offline'); return null; }),
         fetchStats().catch(() => null),
         fetchBundledSamples().catch(() => []),
       ]);
@@ -198,6 +203,7 @@ export default function App() {
         mobileOpen={mobileSidebarOpen}
         onCloseMobile={() => setMobileSidebarOpen(false)}
         health={health}
+        healthState={healthState}
       />
 
       {/* Main Content Area */}
@@ -243,9 +249,15 @@ export default function App() {
             />
           )}
 
+          {activeTab === 'network' && <NetworkAnalysisView health={health} />}
+
+          {activeTab === 'disk' && <DiskForensicsView health={health} />}
+
           {activeTab === 'dynamic' && (
             <DynamicAnalysisView />
           )}
+
+          {activeTab === 'reports' && <ReportsView health={health} user={user} />}
 
           {activeTab === 'history' && (
             <HistoryView

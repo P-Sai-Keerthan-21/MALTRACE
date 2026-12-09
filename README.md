@@ -56,16 +56,23 @@ Cybercrime project/
 │   │   │   ├── AnalysisProgress.jsx     # Multi-stage animated analysis indicator
 │   │   │   ├── AnalysisReport.jsx       # Comprehensive report with tabs, tables, copy buttons
 │   │   │   ├── Badge.jsx                # Verdict, severity, and file type badges
+│   │   │   ├── EvidenceUpload.jsx       # Evidence upload for captures, images and case files
+│   │   │   ├── JobParts.jsx             # Job status, polling, findings, indicators, notes
+│   │   │   ├── ui.jsx, styles.js        # Panels, tables, pager, loading/empty/error states
 │   │   │   ├── FileDropzone.jsx         # Drag-and-drop file upload & format validator
 │   │   │   ├── Header.jsx               # Navigation breadcrumb, SOC live status
 │   │   │   └── Sidebar.jsx              # Collapsible sidebar with navigation & status pill
 │   │   ├── views/                       # Application Views
 │   │   │   ├── OverviewView.jsx         # Executive dashboard with genuine stats & quick samples
 │   │   │   ├── StaticAnalysisView.jsx   # Core upload, analysis runner & report presentation
-│   │   │   ├── DynamicAnalysisView.jsx  # Milestone 2 roadmap & architectural lifecycle
+│   │   │   ├── NetworkAnalysisView.jsx  # Capture upload, connections, DNS, HTTP, indicators
+│   │   │   ├── DiskForensicsView.jsx    # Disk image upload, partitions, suspicious files, listing
+│   │   │   ├── DynamicAnalysisView.jsx  # Confirmed sandbox runs and their imported results
 │   │   │   ├── HistoryView.jsx          # Searchable, filterable persistent investigation vault
-│   │   │   ├── ThreatIntelView.jsx      # Milestone 3 STIX 2.1 / TAXII sharing blueprint
+│   │   │   ├── ThreatIntelView.jsx      # Indicator search and where each was seen
+│   │   │   ├── ReportsView.jsx          # Cases, assessment, ATT&CK techniques, reports
 │   │   │   └── SettingsView.jsx         # Engine parameters, YARA rules repository & health
+│   │   ├── hooks/useApi.js              # Data loading and job polling hooks
 │   │   ├── api.js                       # API client
 │   │   ├── utils.js                     # Byte formatting, hash truncation, clipboard utils
 │   │   ├── App.jsx                      # Main state container and view router
@@ -131,14 +138,14 @@ python -m pip install -r requirements.txt
 To confirm the teammate's static analysis engine passes all internal tests:
 ```powershell
 & "static_analysis_engine\.venv\Scripts\python.exe" -m pytest "static_analysis_engine\tests"
-# Output: 52 passed in 2.42s
+# Output (Windows): 52 passed, 1 skipped (the disk test file needs pytsk3, which Windows blocks)
 ```
 
-### Step 3: Run Backend & Full Integration Test Suite
+### Step 3: Run Every Test Suite
 ```powershell
-& "static_analysis_engine\.venv\Scripts\python.exe" tests_backend.py
-# Output: ALL 12 VERIFICATION & INTEGRATION TESTS PASSED!
+.\run_tests.bat
 ```
+This runs the 12 integration checkpoints, every pytest suite and the dashboard's tests, lint and build. It uses a new temporary folder for the database, evidence and logs, so your own `data/` folder is never touched. Do not run `tests_backend.py` on its own without setting `DATA_DIR` and `DATABASE_PATH` to a scratch folder: it writes test records. Results and coverage are in [docs/INTEGRATION_TEST_REPORT.md](docs/INTEGRATION_TEST_REPORT.md).
 
 ### Step 4: Launch Application Server
 To start the unified web application on `http://127.0.0.1:8000`:
@@ -172,18 +179,21 @@ npm run dev
 | **YARA Signature Detection** | **FUNCTIONAL** | 23 compiled rules with severity, tags, and string hit offsets |
 | **Persistent Investigation Vault** | **FUNCTIONAL** | SQLite-backed history accessible across application restarts |
 | **JSON Forensic Report Export** | **FUNCTIONAL** | Full static report downloadable as structured JSON |
-| **Network Capture Analysis** | **FUNCTIONAL (API only)** | PCAP/PCAPNG connections, DNS and HTTP metadata, indicators and heuristic findings; no dashboard view yet |
-| **Disk Image Forensics** | **FUNCTIONAL on Linux (API only)** | RAW images (`.dd`, `.img`, `.raw`): partitions, file listing, per-file static analysis, indicators; needs `pytsk3`, which Windows Smart App Control blocks; no dashboard view yet |
-| **Dynamic Sandbox Analysis** | **API only; needs your own CAPEv2 server; not yet tried against a real one** | Submits a file to CAPE after explicit confirmation and imports processes, file and registry changes, network activity, signatures and family detections; set the `SANDBOX_*` variables in `.env`; the dashboard view is still a placeholder |
-| **Indicators, ATT&CK Mapping & Case Reports** | **FUNCTIONAL (API only)** | Searchable indicators across all evidence, techniques mapped from specific rules and behaviour, a case verdict with its reasons, and JSON and HTML reports; no dashboard view yet |
+| **Network Capture Analysis** | **FUNCTIONAL** | PCAP/PCAPNG connections, DNS and HTTP metadata, indicators and heuristic findings; Network Analysis view |
+| **Disk Image Forensics** | **FUNCTIONAL on Linux** | RAW images (`.dd`, `.img`, `.raw`): partitions, file listing, per-file static analysis, indicators; needs `pytsk3`, which Windows Smart App Control blocks; Disk Forensics view |
+| **Dynamic Sandbox Analysis** | **Needs your own CAPEv2 server; not yet tried against a real one** | Submits a file to CAPE after explicit confirmation and imports processes, file and registry changes, network activity, signatures and family detections; set the `SANDBOX_*` variables in `.env`; Dynamic Analysis view |
+| **Indicators, ATT&CK Mapping & Case Reports** | **FUNCTIONAL** | Searchable indicators across all evidence, techniques mapped from specific rules and behaviour, a case verdict with its reasons, and JSON and HTML reports; IOC Intelligence and Cases & Reports views |
 | **STIX/TAXII Sharing** | **ROADMAP (M3)** | OASIS STIX 2.1 object generation and TAXII 2.1 intelligence sharing |
 
 ---
 
 ## 6. Security & Safety Model
 
-1. **Strict Non-Execution Guarantee**: Uploaded binaries are never executed, loaded into memory as runnable libraries, or interpreted by the host OS.
-2. **Quarantine Isolation**: Uploads are renamed with randomized UUIDs and stored in `data/quarantine_uploads/`.
-3. **Path Traversal Protection**: Filenames undergo strict sanitization (`re.sub(r'[\x00-\x1f\x7f]', '', base)` and stripping path traversal characters).
-4. **Size Containment**: Maximum upload size is strictly capped at 100 MB.
-5. **No Stack Trace Leakage**: Server errors are caught and sanitized to prevent internal path disclosure.
+1. **Strict Non-Execution Guarantee**: Uploaded files are never executed, loaded into memory as runnable libraries, or interpreted by the host OS. Dynamic analysis runs a file only in a separately configured CAPEv2 sandbox, only after an analyst confirms it, with outbound traffic routed `none` unless configured otherwise.
+2. **Evidence Storage**: Evidence is stored once per SHA-256 under `data/evidence/`, read-only, named only by its hash, and never served back. The original upload route keeps its randomized names in `data/quarantine_uploads/`.
+3. **Path Traversal Protection**: Filenames undergo strict sanitization; stored names come from hashes; files extracted from disk images get generated names and are deleted after analysis.
+4. **Size Containment**: Per-kind limits (100 MB files, 200 MB captures, 1 GB disk images by default), enforced while streaming; uploads without a valid token or over the limit are refused before the body is read.
+5. **Contained Parsing**: Captures, disk images and sandbox reports are parsed in child processes with time and memory limits. This is resource containment, not a security sandbox.
+6. **No Internal Detail Leakage**: Server errors are sanitized; server paths are removed from analysis messages; the sandbox address, token and raw errors never reach API clients.
+7. **Access Control and Audit**: Every API route except health and login needs a token; destructive and audit routes need an administrator. Logins, uploads, job requests, sandbox submissions, reports, exports, deletions and purges are recorded in an append-only audit table.
+8. **Browser Protections**: Every response carries `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and a Content Security Policy; the dashboard may load only its own scripts; report downloads are sandboxed attachments.

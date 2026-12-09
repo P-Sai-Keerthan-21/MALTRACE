@@ -9,8 +9,10 @@ from starlette.responses import JSONResponse
 
 from . import evidence
 from .auth import decode_access_token
+from .config import settings
 
 UPLOAD_PATH = "/api/evidence"
+ORIGINAL_UPLOAD_PATH = "/api/analyze"           # the static analysis route the dashboard has always used
 _MULTIPART_OVERHEAD = 64 * 1024
 _TOO_LARGE = "The upload is larger than any evidence type allows."
 
@@ -20,7 +22,8 @@ class UploadGuard:
         self.app = app
 
     async def __call__(self, scope, receive, send) -> None:
-        if scope["type"] != "http" or scope["method"] != "POST" or scope["path"] != UPLOAD_PATH:
+        if scope["type"] != "http" or scope["method"] != "POST" or scope["path"] not in (
+                UPLOAD_PATH, ORIGINAL_UPLOAD_PATH):
             await self.app(scope, receive, send)
             return
 
@@ -35,7 +38,8 @@ class UploadGuard:
                                headers={"WWW-Authenticate": "Bearer"})(scope, receive, send)
             return
 
-        limit = evidence.largest_size_limit() + _MULTIPART_OVERHEAD
+        largest = evidence.largest_size_limit() if scope["path"] == UPLOAD_PATH else settings.MAX_UPLOAD_SIZE_BYTES
+        limit = largest + _MULTIPART_OVERHEAD
         declared = headers.get("content-length", "")
         if declared.isdigit() and int(declared) > limit:
             await JSONResponse({"detail": _TOO_LARGE}, status_code=413)(scope, receive, send)

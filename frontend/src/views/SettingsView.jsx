@@ -5,14 +5,21 @@ import {
   Terminal, 
   FileCode, 
   RefreshCw,
-  CheckCircle2
+  CheckCircle2,
+  Gauge
 } from 'lucide-react';
+import { fetchModules } from '../api';
+import { useApi } from '../hooks/useApi';
+import { formatBytes } from '../utils';
 
 export default function SettingsView({ health, onRefreshHealth, stats }) {
   const [message] = useState(null);
+  const modules = useApi(fetchModules, []);
+  const limits = health?.upload_limits_bytes || {};
+  const limitText = (kind) => (limits[kind] ? `${formatBytes(limits[kind])} (${limits[kind].toLocaleString()} bytes)` : 'unknown');
 
   const engineConfig = [
-    { key: 'Max Upload File Size', val: '100 MB (104,857,600 bytes)' },
+    { key: 'Max Upload File Size', val: limitText('file') },
     { key: 'Analysis Time Budget', val: '300 seconds' },
     { key: 'Shannon Entropy Threshold', val: '7.2 / 8.0 (Packed / Encrypted Trigger)' },
     { key: 'Printable String Minimum Length', val: '4 characters' },
@@ -21,14 +28,7 @@ export default function SettingsView({ health, onRefreshHealth, stats }) {
     { key: 'Format Support Parsers', val: 'PE, ELF, PDF, APK, ZIP' },
   ];
 
-  const ruleFiles = health?.rule_files || [
-    'android_suspicious.yar',
-    'elf_suspicious.yar',
-    'generic_suspicious.yar',
-    'pdf_suspicious.yar',
-    'pe_suspicious.yar',
-    'test_markers.yar'
-  ];
+  const ruleFiles = health?.rule_files || [];
 
   return (
     <div className="space-y-8 max-w-7xl mx-auto">
@@ -136,6 +136,41 @@ export default function SettingsView({ health, onRefreshHealth, stats }) {
           </div>
         </div>
 
+        {/* Modules and upload limits, as reported by the server */}
+        <div className="p-6 rounded-xl bg-[#0c1220] border border-slate-800 space-y-4">
+          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+            <h3 className="text-sm font-semibold text-white flex items-center space-x-2">
+              <Gauge className="w-4 h-4 text-cyan-400" />
+              <span>Analysis Modules & Upload Limits</span>
+            </h3>
+          </div>
+          <div className="space-y-2 font-mono text-xs">
+            {modules.loading && <div className="text-slate-500">Loading...</div>}
+            {modules.error && <div className="text-rose-400">Module status could not be loaded.</div>}
+            {modules.data?.map((m) => (
+              <div key={m.name} className="p-2.5 rounded-lg bg-slate-900/80 border border-slate-800/80 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-cyan-300 font-medium">{m.name}</span>
+                  <span className={`text-[10px] px-2 py-0.5 rounded border ${m.available
+                    ? 'text-emerald-400 bg-emerald-950/60 border-emerald-800/40'
+                    : 'text-amber-300 bg-amber-950/40 border-amber-800/40'}`}>
+                    {m.available ? 'AVAILABLE' : 'UNAVAILABLE'}
+                  </span>
+                </div>
+                {m.reason && <div className="text-[11px] text-slate-400 font-sans">{m.reason}</div>}
+              </div>
+            ))}
+          </div>
+          <div className="divide-y divide-slate-800/60 font-mono text-xs">
+            {[['Files', 'file'], ['Network captures', 'pcap'], ['Disk images', 'disk_image']].map(([label, kind]) => (
+              <div key={kind} className="py-2.5 flex justify-between items-center">
+                <span className="text-slate-400 font-sans">{label} upload limit:</span>
+                <span className="text-slate-200 font-semibold">{limitText(kind)}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+
         {/* Safety & Execution Policy */}
         <div className="p-6 rounded-xl bg-[#0c1220] border border-slate-800 space-y-4">
           <div className="flex items-center justify-between border-b border-slate-800 pb-3">
@@ -146,7 +181,7 @@ export default function SettingsView({ health, onRefreshHealth, stats }) {
           </div>
 
           <ul className="text-xs text-slate-300 space-y-2.5 list-disc list-inside leading-relaxed">
-            <li><strong className="text-white">Strict Non-Execution:</strong> Uploaded binaries are read strictly as data bytes; never executed or dynamically loaded.</li>
+            <li><strong className="text-white">Strict Non-Execution:</strong> Uploaded files are read strictly as data on this server; never executed or dynamically loaded. Dynamic analysis runs files only in a separately configured CAPE sandbox, after explicit confirmation.</li>
             <li><strong className="text-white">Isolated Quarantine:</strong> Files stored with randomized UUID prefixes and <code className="text-cyan-300">.quarantine</code> suffix outside the web server root.</li>
             <li><strong className="text-white">Path Traversal Protection:</strong> All upload filenames and quarantine references validated for strict directory containment.</li>
             <li><strong className="text-white">RBAC &amp; Safe Cleanup:</strong> Investigation deletion requires administrator role and removes associated quarantine artifacts.</li>

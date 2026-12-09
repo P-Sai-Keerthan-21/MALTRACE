@@ -34,4 +34,5 @@ def get_ioc(ioc_id: str, _user: dict = Depends(require_analyst), bounds: tuple =
         if not ioc:
             raise NotFound("Indicator not found.")
         total, items = store.list_sightings(conn, ioc["id"], *bounds)
-    return {**ioc, "sightings": page(total, items, bounds)}
+        stored = store.stored_evidence_for(conn, ioc)
+    return {**ioc, "stored_evidence": stored, "sightings": page(total, items, bounds)}

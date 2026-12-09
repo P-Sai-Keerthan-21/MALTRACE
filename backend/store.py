@@ -396,6 +396,19 @@ def get_ioc(conn: sqlite3.Connection, ioc_id: int) -> Optional[Dict[str, Any]]:
     return dict(row) if row else None
 
 
+def stored_evidence_for(conn: sqlite3.Connection, ioc: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Evidence whose own SHA-256 is this indicator: a file one module found that is also stored."""
+    if ioc["type"] != "sha256":
+        return []
+    rows = conn.execute(
+        "SELECT e.id, e.first_seen_at, e.purged_at, "
+        "(SELECT json_group_array(name) FROM (SELECT DISTINCT s.original_name AS name FROM evidence_submissions s "
+        " WHERE s.evidence_id = e.id ORDER BY s.submitted_at)) AS names "
+        "FROM evidence_files e WHERE e.sha256 = ?", (ioc["value"].lower(),)).fetchall()
+    return [{"evidence_id": row[0], "first_seen_at": row[1], "purged_at": row[2], "file_names": json.loads(row[3])}
+            for row in rows]
+
+
 def list_sightings(conn: sqlite3.Connection, ioc_id: int, limit: int,
                    offset: int) -> Tuple[int, List[Dict[str, Any]]]:
     total = conn.execute("SELECT COUNT(*) FROM ioc_sightings WHERE ioc_id = ?", (ioc_id,)).fetchone()[0]

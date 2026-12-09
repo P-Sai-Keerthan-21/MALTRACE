@@ -9,7 +9,9 @@ from . import page, page_params
 from .. import audit, report_html, reports, store
 from ..auth import require_analyst
 from ..database import db_session
+from ..config import settings
 from ..errors import InvalidRequest
+from ..rate_limit import get_client_ip, rate_limiter
 
 router = APIRouter(tags=["reports"])
 
@@ -25,6 +27,7 @@ class CreateReportRequest(BaseModel):
 @router.post("/api/cases/{case_id}/reports", status_code=status.HTTP_201_CREATED)
 def create_report(case_id: str, payload: CreateReportRequest, request: Request,
                   user: dict = Depends(require_analyst)):
+    rate_limiter.check(get_client_ip(request), "report_generate", settings.RATE_LIMIT_ANALYZE_PER_MINUTE)
     made = reports.generate(case_id, payload.title, user)
     audit.record("report_generated", user, request=request, object_type="report", object_id=made["id"],
                  details={"case_id": case_id})
