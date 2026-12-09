@@ -189,8 +189,11 @@ npm run dev
 
 ## 6. Security & Safety Model
 
-1. **Strict Non-Execution Guarantee**: Uploaded binaries are never executed, loaded into memory as runnable libraries, or interpreted by the host OS.
-2. **Quarantine Isolation**: Uploads are renamed with randomized UUIDs and stored in `data/quarantine_uploads/`.
-3. **Path Traversal Protection**: Filenames undergo strict sanitization (`re.sub(r'[\x00-\x1f\x7f]', '', base)` and stripping path traversal characters).
-4. **Size Containment**: Maximum upload size is strictly capped at 100 MB.
-5. **No Stack Trace Leakage**: Server errors are caught and sanitized to prevent internal path disclosure.
+1. **Strict Non-Execution Guarantee**: Uploaded files are never executed, loaded into memory as runnable libraries, or interpreted by the host OS. Dynamic analysis runs a file only in a separately configured CAPEv2 sandbox, only after an analyst confirms it, with outbound traffic routed `none` unless configured otherwise.
+2. **Evidence Storage**: Evidence is stored once per SHA-256 under `data/evidence/`, read-only, named only by its hash, and never served back. The original upload route keeps its randomized names in `data/quarantine_uploads/`.
+3. **Path Traversal Protection**: Filenames undergo strict sanitization; stored names come from hashes; files extracted from disk images get generated names and are deleted after analysis.
+4. **Size Containment**: Per-kind limits (100 MB files, 200 MB captures, 1 GB disk images by default), enforced while streaming; uploads without a valid token or over the limit are refused before the body is read.
+5. **Contained Parsing**: Captures, disk images and sandbox reports are parsed in child processes with time and memory limits. This is resource containment, not a security sandbox.
+6. **No Internal Detail Leakage**: Server errors are sanitized; server paths are removed from analysis messages; the sandbox address, token and raw errors never reach API clients.
+7. **Access Control and Audit**: Every API route except health and login needs a token; destructive and audit routes need an administrator. Logins, uploads, job requests, sandbox submissions, reports, exports, deletions and purges are recorded in an append-only audit table.
+8. **Browser Protections**: Every response carries `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and a Content Security Policy; the dashboard may load only its own scripts; report downloads are sandboxed attachments.

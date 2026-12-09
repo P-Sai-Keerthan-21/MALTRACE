@@ -57,6 +57,7 @@ from .routers import (
     audit as audit_routes, cases, evidence as evidence_routes, iocs, jobs as job_routes, reports as report_routes,
 )
 from .upload_guard import UploadGuard
+from .security_headers import SecurityHeaders
 
 
 # Initialize DB and bootstrap default accounts on startup
@@ -81,6 +82,9 @@ app = FastAPI(
     version=PLATFORM_VERSION,
     description="Automated Malware Analysis & Threat Intelligence Platform API",
     lifespan=lifespan,
+    # The interactive documentation loads scripts from a CDN and lists every route: development only
+    **({"docs_url": None, "redoc_url": None, "openapi_url": None}
+       if settings.ENVIRONMENT.strip().lower() == "production" else {}),
 )
 
 # Added before CORS so that CORS headers are also put on the guard's refusals
@@ -94,6 +98,9 @@ app.add_middleware(
     allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],
 )
+
+# Added last, so it is outermost and also covers the guard's and CORS's own answers
+app.add_middleware(SecurityHeaders)
 
 
 @app.exception_handler(PlatformError)

@@ -4,6 +4,7 @@ from contextlib import contextmanager, nullcontext
 from typing import Dict, Any, List, Optional, Iterator
 from datetime import datetime, timezone
 from . import migrations
+from .analyzers.result import hide_report_paths
 from .config import DATABASE_PATH
 from .logging_config import logger
 
@@ -265,7 +266,8 @@ def get_investigation_by_id(investigation_id: str) -> Optional[Dict[str, Any]]:
         if not row:
             return None
         res = dict(row)
-        res["report"] = json.loads(res["report_json"])
+        # Records stored before messages were cleaned may still name server paths
+        res["report"] = hide_report_paths(json.loads(res["report_json"]))
         del res["report_json"]
         return res
 

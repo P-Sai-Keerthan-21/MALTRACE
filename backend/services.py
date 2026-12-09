@@ -16,6 +16,7 @@ from .config import (
     STATIC_ENGINE_DIR,
 )
 from . import store
+from .analyzers.result import hide_report_paths
 from .analyzers.static import to_module_result
 from .database import db_session, get_user_by_username, save_investigation, utc_now_iso
 from .logging_config import logger
@@ -153,6 +154,9 @@ def analyze_sample(file_path: Path, original_filename: str) -> Dict[str, Any]:
         enable_yara=True,
     )
     report = analyze_file(str(file_path), config, declared_name=original_filename)
+    stored = [str(file_path), str(Path(file_path).resolve())]
+    hide_report_paths(report, [(location, "<stored file>") for location in stored]
+                      + [(location.replace("\\", "\\\\"), "<stored file>") for location in stored])
     # Ensure display name is the investigator's original filename, not the storage path
     if isinstance(report.get("file"), dict):
         report["file"]["name"] = original_filename

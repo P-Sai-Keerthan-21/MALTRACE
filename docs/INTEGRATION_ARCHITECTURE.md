@@ -1,7 +1,7 @@
 # MALTRACE Integration Architecture (Phase 2)
 
 **Date:** 2026-12-08  
-**Status:** Approved design, being implemented. Phase 3 is done: evidence, jobs and audit; network; disk; dynamic; threat intelligence and reporting. Phases 5 (dashboard) and 6 (workflow verification) are done. Section 20 lists what exists and where it differs.  
+**Status:** Approved design, being implemented. Phase 3 is done: evidence, jobs and audit; network; disk; dynamic; threat intelligence and reporting. Phases 5 (dashboard), 6 (workflow verification) and 7 (security review) are done. Section 20 lists what exists and where it differs.  
 **Builds on:** [INTEGRATION_AUDIT.md](INTEGRATION_AUDIT.md), approved with its recommendations (no CAPE server assumed, host-monitoring features dropped, `pytsk3` disk module only, 1 GB disk image limit, `dpkt` and `pytsk3` may be installed in Phase 3).
 
 ---
@@ -644,3 +644,33 @@ New modules: `backend/errors.py`, `audit.py`, `upload_guard.py`, `routers/`.
 - Requests for network analysis of a file that is not a capture are still accepted and fail as a job, as before (an existing test relies on it).
 - Automatic sandbox submission, as above.
 - A sandbox run uses the stand-in in tests; it has not run against a real CAPE.
+
+### Phase 7: security review
+
+Each requirement was checked against the code. Five gaps were found and fixed test-first (`tests_phase7_security.py`, and three checks added to the real-server script).
+
+| Requirement | Control | Where it is tested |
+| :--- | :--- | :--- |
+| File validation | Kind from content (capture magic) or name (disk images); empty files refused; each parser treats input as hostile and returns an error result instead of raising | `tests_phase3_core.py`, `tests_phase3_network.py`, `tests_phase3_disk.py`, `tests_phase3_dynamic.py` |
+| File size limits | Per kind while streaming. **Fixed:** the original `/api/analyze` route now also refuses a missing or invalid token, or a declared size over its limit, before reading the body | `tests_phase3_api.py`, `tests_phase7_security.py`, real-server checks |
+| Path traversal | Content-addressed storage; generated names for extraction; quarantine references checked for containment | `tests_phase1_1_fixes.py`, `tests_phase3_core.py` |
+| Safe evidence storage | Read-only, hash-named, never served; purge by administrators only | `tests_phase3_core.py` |
+| Authentication and authorisation | Every route listed and checked for 401 and, where destructive, 403 | `tests_phase1_hardening.py`, `tests_phase3_api.py` |
+| Audit logging | Append-only table (update and delete triggers) | `tests_phase3_core.py`, `tests_phase4_migrations.py` |
+| API input validation | Pydantic models, bounded pages and string lengths, strict booleans for `confirm_execution` | `tests_phase3_api.py`, `tests_phase3_intel.py` |
+| Restricted execution | Parsers of captures, images and sandbox reports run in child processes with memory and time limits; same OS user, so containment only | `tests_phase3_core.py` |
+| Timeouts and resource limits | Per module (section 7); packet, connection, entry, report-size and task caps | module tests |
+| Network isolation for execution | Nothing runs on the host; CAPE gets an explicit route (`none` by default). **Fixed:** in production the sandbox address must use https | `tests_phase3_dynamic.py`, `tests_phase7_security.py` |
+| Safe cleanup | Work folders removed per job and at start-up; extracted files deleted | `tests_phase3_core.py`, `tests_phase3_disk.py` |
+| No internal details exposed | **Fixed:** static engine messages could quote the stored file's server path; they are cleaned when written and when older records are read. **Fixed:** protective headers and a Content Security Policy on every response; interactive API documentation is off in production | `tests_phase7_security.py`, `tests_phase3_dynamic.py` |
+| Abuse | Login, upload, job request and **(fixed)** report generation are rate limited per client address | `tests_phase1_hardening.py`, `tests_phase7_security.py` |
+
+**Remaining risks (not fixed):**
+
+- The access token is kept in the browser's `localStorage`, as before; a cross-site scripting flaw could read it. The new Content Security Policy and React's escaping reduce that risk; moving to an `HttpOnly` cookie would change the login flow and was not done.
+- `GET /api/analyses/{id}` still returns `quarantine_path`, the quarantine copy's own file name without any folder. Existing tests rely on it.
+- In development, `SANDBOX_API_URL` may use http, which sends the token and samples unencrypted.
+- Network results show URLs as captured, including query strings that can hold sensitive values.
+- One server process: the rate limiter and job queue are in memory or in SQLite, not shared across processes.
+- Dependencies were not checked against vulnerability databases: that sends the project's dependency list to an outside service and was not run without your approval.
+- On a phone-width screen the top header overflows (layout only).
