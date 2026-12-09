@@ -173,3 +173,82 @@ export async function analyzeBundledSample(sampleName) {
   }
   return res.json();
 }
+
+// ---------------------------------------------------------------------------
+// Cases, evidence, jobs, indicators and reports (Phase 3 API)
+// ---------------------------------------------------------------------------
+
+function queryString(params = {}) {
+  const query = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '') query.append(key, value);
+  });
+  const text = query.toString();
+  return text ? `?${text}` : '';
+}
+
+async function apiJson(path, options = {}) {
+  const res = await apiFetch(`${API_BASE}${path}`, options);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    const error = new Error(typeof err.detail === 'string' ? err.detail : `Request failed (HTTP ${res.status})`);
+    error.status = res.status;
+    throw error;
+  }
+  return res.json();
+}
+
+function postJson(path, body) {
+  return apiJson(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+export const fetchModules = () => apiJson('/modules');
+
+export function uploadEvidence(file, { caseId, kind } = {}) {
+  const form = new FormData();
+  form.append('file', file);
+  if (caseId) form.append('case_id', caseId);
+  if (kind) form.append('kind', kind);
+  return apiJson('/evidence', { method: 'POST', body: form });
+}
+
+export const fetchJobs = (params) => apiJson(`/jobs${queryString(params)}`);
+export const fetchJob = (id) => apiJson(`/jobs/${encodeURIComponent(id)}`);
+export const fetchJobResult = (id) => apiJson(`/jobs/${encodeURIComponent(id)}/result`);
+export const fetchDiskEntries = (id, params) =>
+  apiJson(`/jobs/${encodeURIComponent(id)}/disk-entries${queryString(params)}`);
+
+export function requestJob(submissionId, module, confirmExecution = false) {
+  const body = { submission_id: submissionId, module };
+  if (confirmExecution) body.confirm_execution = true;
+  return postJson('/jobs', body);
+}
+
+export const fetchCases = (params) => apiJson(`/cases${queryString(params)}`);
+export const fetchCase = (id) => apiJson(`/cases/${encodeURIComponent(id)}`);
+export const createCase = (title, description) => postJson('/cases', { title, description: description || null });
+export const deleteCase = (id) => apiJson(`/cases/${encodeURIComponent(id)}`, { method: 'DELETE' });
+
+export const fetchIocs = (params) => apiJson(`/iocs${queryString(params)}`);
+export const fetchIoc = (id, params) => apiJson(`/iocs/${encodeURIComponent(id)}${queryString(params)}`);
+
+export const fetchReports = (params) => apiJson(`/reports${queryString(params)}`);
+export const generateReport = (caseId, title) =>
+  postJson(`/cases/${encodeURIComponent(caseId)}/reports`, title ? { title } : {});
+
+export async function downloadReport(id, format) {
+  const res = await apiFetch(`${API_BASE}/reports/${encodeURIComponent(id)}/download${queryString({ format })}`);
+  if (!res.ok) throw new Error('The report could not be downloaded.');
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `maltrace-report-${id}.${format}`;   // the server's name; nothing from the evidence
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}

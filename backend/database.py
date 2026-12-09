@@ -1,8 +1,10 @@
 import sqlite3
 import json
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from typing import Dict, Any, List, Optional, Iterator
 from datetime import datetime, timezone
+from . import migrations
+from .analyzers.result import hide_report_paths
 from .config import DATABASE_PATH
 from .logging_config import logger
 
@@ -105,6 +107,9 @@ def init_db() -> None:
             "CREATE INDEX IF NOT EXISTS idx_inv_strings_inv_enc ON investigation_strings(investigation_id, encoding)"
         )
 
+    # Versioned schema (backs up first), then link investigations written by older code
+    migrations.upgrade(DATABASE_PATH)
+    migrations.catch_up(DATABASE_PATH)
     logger.info("Database initialized (SQLite WAL mode enabled)")
 
 
@@ -148,23 +153,37 @@ def _extract_normalized_strings(investigation_id: str, report: Any) -> tuple[Any
     return compact_report, rows
 
 
-def save_investigation(record: Dict[str, Any]) -> str:
-    """Persist or update an investigation record and normalized strings atomically."""
+def save_investigation(record: Dict[str, Any], conn: Optional[sqlite3.Connection] = None) -> str:
+    """Persist or update an investigation record and normalized strings atomically.
+
+    Pass ``conn`` to make this part of a larger transaction.
+    """
     inv_id = record["id"]
     compact_report, string_rows = _extract_normalized_strings(inv_id, record["report"])
     report_payload = (
         json.dumps(compact_report) if isinstance(compact_report, dict) else compact_report
     )
 
-    with db_session() as conn:
+    with (nullcontext(conn) if conn else db_session()) as conn:
         cursor = conn.cursor()
+        # Upsert, not INSERT OR REPLACE: replacing deletes the row, which cascades to
+        # the job, results and matches that reference this investigation.
         cursor.execute("""
-            INSERT OR REPLACE INTO investigations (
+            INSERT INTO investigations (
                 id, filename, sha256, sha1, md5, file_size, file_type,
                 verdict, highest_severity, yara_match_count, iocs_count,
                 status, duration_ms, created_at, report_json,
                 submitted_by, quarantine_path, error_message
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                filename = excluded.filename, sha256 = excluded.sha256, sha1 = excluded.sha1,
+                md5 = excluded.md5, file_size = excluded.file_size, file_type = excluded.file_type,
+                verdict = excluded.verdict, highest_severity = excluded.highest_severity,
+                yara_match_count = excluded.yara_match_count, iocs_count = excluded.iocs_count,
+                status = excluded.status, duration_ms = excluded.duration_ms,
+                created_at = excluded.created_at, report_json = excluded.report_json,
+                submitted_by = excluded.submitted_by, quarantine_path = excluded.quarantine_path,
+                error_message = excluded.error_message
         """, (
             inv_id,
             record["filename"],
@@ -247,7 +266,8 @@ def get_investigation_by_id(investigation_id: str) -> Optional[Dict[str, Any]]:
         if not row:
             return None
         res = dict(row)
-        res["report"] = json.loads(res["report_json"])
+        # Records stored before messages were cleaned may still name server paths
+        res["report"] = hide_report_paths(json.loads(res["report_json"]))
         del res["report_json"]
         return res
 
@@ -420,6 +440,12 @@ def get_stats() -> Dict[str, Any]:
         """)
         recent_investigations = [dict(r) for r in cursor.fetchall()]
 
+        jobs_by_module = {module: 0 for module in ("static", "network", "disk", "dynamic")}
+        for module, count in conn.execute("SELECT module, COUNT(*) FROM analysis_jobs GROUP BY module"):
+            jobs_by_module[module] = count
+        active_jobs = conn.execute(
+            "SELECT COUNT(*) FROM analysis_jobs WHERE status IN ('queued', 'running')").fetchone()[0]
+
         return {
             "total_samples": total_samples,
             "malicious_samples": malicious_samples,
@@ -427,6 +453,8 @@ def get_stats() -> Dict[str, Any]:
             "pending_investigations": 0,
             "type_breakdown": type_breakdown,
             "recent_investigations": recent_investigations,
+            "jobs_by_module": jobs_by_module,
+            "active_jobs": active_jobs,
         }
 
 

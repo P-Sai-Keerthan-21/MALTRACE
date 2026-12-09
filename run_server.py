@@ -38,4 +38,6 @@ if __name__ == "__main__":
     print(f"[*] Database: {settings.DATABASE_PATH.name} (SQLite WAL)")
     print("=" * 70)
 
-    uvicorn.run("backend.app:app", host=host, port=port, reload=False)
+    # uvicorn would otherwise believe X-Forwarded-For from any local connection
+    uvicorn.run("backend.app:app", host=host, port=port, reload=False,
+                proxy_headers=settings.TRUST_PROXY_HEADERS)

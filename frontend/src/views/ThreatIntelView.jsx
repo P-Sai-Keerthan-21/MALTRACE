@@ -1,155 +1,117 @@
-import React from 'react';
-import { 
-  Share2, 
-  Code2, 
-  Layers, 
-  Fingerprint, 
-  Network,
-  Radio
-} from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Crosshair, Search, X } from 'lucide-react';
+import { fetchIoc, fetchIocs } from '../api';
+import { SeverityBadge } from '../components/Badge';
+import { DataTable, ErrorState, LoadingState, Notice, Pager, Panel, ViewHeader } from '../components/ui';
+import { inputClass } from '../components/styles';
+import { useApi } from '../hooks/useApi';
+import { formatDate, truncateHash } from '../utils';
+
+const TYPES = [
+  ['', 'All types'], ['domain', 'Domain'], ['url', 'URL'], ['ipv4', 'IPv4'], ['ipv6', 'IPv6'], ['email', 'Email'],
+  ['sha256', 'SHA256'], ['registry_key', 'Registry key'], ['windows_path', 'Windows path'], ['unix_path', 'Unix path'],
+];
+const MODULE_NAMES = { static: 'Static', network: 'Network', disk: 'Disk', dynamic: 'Sandbox' };
+
+function Sightings({ iocId, onClose }) {
+  const [offset, setOffset] = useState(0);
+  const limit = 25;
+  const ioc = useApi(() => fetchIoc(iocId, { limit, offset }), [iocId, offset]);
+  return (
+    <Panel title="Where this indicator was seen" icon={Crosshair}
+      actions={<button type="button" onClick={onClose} aria-label="Close" className="p-1 text-slate-400 hover:text-white cursor-pointer"><X className="w-4 h-4" /></button>}>
+      {ioc.loading && !ioc.data ? <LoadingState /> : ioc.error ? <ErrorState error={ioc.error} onRetry={ioc.reload} /> : (
+        <>
+          <div className="text-xs space-y-1">
+            <div className="font-mono text-slate-200 break-all">{ioc.data.value}</div>
+            <div className="text-slate-500 font-mono">{ioc.data.type} · first seen {formatDate(ioc.data.first_seen_at)}</div>
+          </div>
+          {ioc.data.stored_evidence?.length > 0 && (
+            <Notice tone="warn">
+              This hash is also a file stored as evidence:{' '}
+              {ioc.data.stored_evidence.map((e) => e.file_names.join(', ')).join('; ')}
+              {ioc.data.stored_evidence.some((e) => e.purged_at) && ' (stored copy since removed)'}.
+            </Notice>
+          )}
+          <DataTable
+            rows={ioc.data.sightings.items}
+            rowKey={(s) => s.job_id}
+            empty="No sightings."
+            columns={[
+              { key: 'file_name', label: 'Evidence', className: 'font-medium text-slate-200 break-all' },
+              { key: 'module', label: 'Module', render: (s) => MODULE_NAMES[s.module] || s.module },
+              { key: 'severity', label: 'Severity', render: (s) => <SeverityBadge severity={s.severity} /> },
+              { key: 'context', label: 'Context' },
+              { key: 'sha256', label: 'File SHA256', className: 'font-mono', render: (s) => truncateHash(s.sha256) },
+              { key: 'seen_at', label: 'Analysed', render: (s) => formatDate(s.seen_at) },
+            ]}
+          />
+          <Pager total={ioc.data.sightings.total} limit={limit} offset={offset} onChange={setOffset} />
+        </>
+      )}
+    </Panel>
+  );
+}
 
 export default function ThreatIntelView() {
-  const plannedModules = [
-    {
-      title: 'STIX 2.1 Standardized Bundle Exporter',
-      desc: 'Transforms extracted file hashes, suspicious IPs, command-and-control domains, and registry keys into OASIS STIX 2.1 Indicator and Malware cyber observable objects.',
-      tag: 'STIX 2.1 JSON',
-      icon: Code2
-    },
-    {
-      title: 'TAXII 2.1 Automated Intelligence Sharing',
-      desc: 'Seamless ingestion and dissemination channel allowing law enforcement and SOC analysts to query and publish threat collections via trusted TAXII servers.',
-      tag: 'TAXII Server',
-      icon: Share2
-    },
-    {
-      title: 'MITRE ATT&CK Enterprise Matrix Alignment',
-      desc: 'Correlates observed static APIs (process hollowing, reflective loader) and dynamic behaviors directly to MITRE Tactics, Techniques & Procedures (TTPs).',
-      tag: 'MITRE TTP',
-      icon: Layers
-    },
-    {
-      title: 'Automated IoC Extraction & Deduplication',
-      desc: 'Extracts IPv4/IPv6, CIDR blocks, fully-qualified domain names (FQDNs), email addresses, and cryptographic hashes with normalization and reputation scoring.',
-      tag: 'IoC Engine',
-      icon: Network
-    },
-    {
-      title: 'C2 Infrastructure Fingerprinting',
-      desc: 'Extracts hardcoded beaconing endpoints, TLS certificate hashes (JA3/JA4), and user-agent signatures utilized by adversary C2 frameworks (Cobalt Strike, Sliver, Metasploit).',
-      tag: 'C2 Profile',
-      icon: Radio
-    },
-    {
-      title: 'Malware Family & Cluster Correlation',
-      desc: 'Matches samples against known threat actor campaign clusters using Imphash, section hashes, and shared code signatures.',
-      tag: 'Campaign Cluster',
-      icon: Fingerprint
-    }
-  ];
+  const [typed, setTyped] = useState('');
+  const [q, setQ] = useState('');
+  const [type, setType] = useState('');
+  const [offset, setOffset] = useState(0);
+  const [selected, setSelected] = useState(null);
+  const limit = 50;
 
-  const sampleStixPreview = {
-    "type": "bundle",
-    "id": "bundle--37d2f451-93c2-4a4a-92fa-06456f9f30b9",
-    "spec_version": "2.1",
-    "objects": [
-      {
-        "type": "indicator",
-        "spec_version": "2.1",
-        "id": "indicator--8e2e2d2b-17d4-4cbf-938f-98ee46b3cd3f",
-        "created": "2026-11-17T16:00:00.000Z",
-        "name": "Malicious PE Process Injection Hash",
-        "pattern": "[file:hashes.'SHA-256' = '901404a30ffbc3cc77c66d820a34577a160d6d109b863fdfbf89842ab58e3427']",
-        "pattern_type": "stix",
-        "valid_from": "2026-11-17T16:00:00Z"
-      }
-    ]
-  };
+  // Search as the analyst types, without a request for every key
+  useEffect(() => {
+    const timer = setTimeout(() => { setQ(typed.trim()); setOffset(0); }, 300);
+    return () => clearTimeout(timer);
+  }, [typed]);
+
+  const iocs = useApi(() => fetchIocs({ q, type, limit, offset }), [q, type, offset]);
 
   return (
-    <div className="space-y-8 max-w-7xl mx-auto">
-      {/* Banner */}
-      <div className="rounded-2xl border border-sky-800/60 bg-gradient-to-br from-[#061826]/70 via-[#07131e]/80 to-[#0b101b] p-6 sm:p-8 shadow-xl relative overflow-hidden">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="space-y-2">
-            <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-sky-500/10 border border-sky-500/30 text-sky-400 text-xs font-mono font-medium">
-              <span className="w-2 h-2 rounded-full bg-sky-400 animate-pulse mr-1" />
-              SCHEDULED FOR MILESTONE 3 • UNDER DEVELOPMENT
-            </div>
-            <h1 className="text-2xl font-bold text-white tracking-tight">
-              Threat Intelligence & STIX/TAXII Ingestion
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-300 max-w-2xl leading-relaxed">
-              Standardized cyber threat intelligence exchange, automated IoC synthesis, and TAXII protocol feeds. 
-              Designed to connect your team's Static and Dynamic forensic findings directly to national incident response ecosystems.
-            </p>
-          </div>
-
-          <div className="p-3 rounded-xl bg-slate-900/80 border border-slate-800 text-xs font-mono text-slate-400 space-y-1 shrink-0">
-            <div>Standard: <span className="text-sky-400">OASIS STIX 2.1 / TAXII 2.1</span></div>
-            <div>Attribution: <span className="text-slate-300">Evidence-Based Correlation</span></div>
-            <div>Phase: <span className="text-amber-400">Milestone 3 Roadmap</span></div>
-          </div>
+    <div className="space-y-6 max-w-7xl mx-auto">
+      <ViewHeader
+        title="Indicator Intelligence"
+        description="Every indicator found by any module, once each, with the evidence it was seen in. Indicators are listed as found: being listed does not make an address or name malicious."
+      />
+      <Panel>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <label className="relative flex-1">
+            <span className="sr-only">Search indicators</span>
+            <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input className={`${inputClass} pl-9`} value={typed} maxLength={2048}
+              onChange={(e) => setTyped(e.target.value)} placeholder="Search by value, e.g. example.com" />
+          </label>
+          <label className="sm:w-48">
+            <span className="sr-only">Indicator type</span>
+            <select className={inputClass} value={type} onChange={(e) => { setType(e.target.value); setOffset(0); }}>
+              {TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
         </div>
-      </div>
-
-      {/* Planned Modules */}
-      <div className="space-y-4">
-        <h2 className="text-sm font-semibold text-slate-200 tracking-wider uppercase font-mono">
-          Planned Threat Intelligence Features
-        </h2>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {plannedModules.map((item, i) => {
-            const Icon = item.icon;
-            return (
-              <div 
-                key={i} 
-                className="p-5 rounded-xl bg-[#0c1220] border border-slate-800/80 hover:border-slate-700/80 transition-colors space-y-3"
-              >
-                <div className="flex items-center justify-between">
-                  <div className="w-9 h-9 rounded-lg bg-sky-950/60 border border-sky-800/40 flex items-center justify-center text-sky-400">
-                    <Icon className="w-4 h-4" />
-                  </div>
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">
-                    {item.tag}
-                  </span>
-                </div>
-
-                <h3 className="text-sm font-bold text-slate-100">
-                  {item.title}
-                </h3>
-
-                <p className="text-xs text-slate-400 leading-relaxed">
-                  {item.desc}
-                </p>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* STIX 2.1 Data Architecture Preview */}
-      <div className="p-6 rounded-2xl bg-[#0c1220] border border-slate-800 space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-sm font-semibold text-white tracking-wider uppercase font-mono flex items-center space-x-2">
-              <Code2 className="w-4 h-4 text-cyan-400" />
-              <span>Target STIX 2.1 Schema Architecture Preview</span>
-            </h2>
-            <p className="text-xs text-slate-400 mt-1">
-              Sample STIX Indicator object that will be synthesized automatically from analysis outputs:
-            </p>
-          </div>
-          <span className="text-[10px] font-mono text-cyan-400 px-2 py-0.5 rounded bg-cyan-950/40 border border-cyan-800/40">
-            SPEC v2.1
-          </span>
-        </div>
-
-        <div className="rounded-xl border border-slate-800 bg-[#080c14] p-4 font-mono text-xs text-slate-300 overflow-x-auto">
-          <pre>{JSON.stringify(sampleStixPreview, null, 2)}</pre>
-        </div>
-      </div>
+        {iocs.loading && !iocs.data ? <LoadingState /> : iocs.error ? <ErrorState error={iocs.error} onRetry={iocs.reload} /> : (
+          <>
+            <DataTable
+              rows={iocs.data.items}
+              rowKey={(row) => row.id}
+              selectedKey={selected}
+              onRowClick={(row) => setSelected(row.id)}
+              empty={q || type ? 'No indicator matches this search.' : 'No indicators yet. They appear here once evidence has been analysed.'}
+              columns={[
+                { key: 'type', label: 'Type', className: 'font-mono text-slate-400 whitespace-nowrap' },
+                { key: 'value', label: 'Value', className: 'font-mono break-all text-slate-200' },
+                { key: 'highest_severity', label: 'Highest severity', render: (row) => <SeverityBadge severity={row.highest_severity} /> },
+                { key: 'sighting_count', label: 'Sightings' },
+                { key: 'evidence_count', label: 'Files' },
+                { key: 'first_seen_at', label: 'First seen', render: (row) => formatDate(row.first_seen_at) },
+              ]}
+            />
+            <Pager total={iocs.data.total} limit={limit} offset={offset} onChange={setOffset} />
+          </>
+        )}
+      </Panel>
+      {selected && <Sightings key={selected} iocId={selected} onClose={() => setSelected(null)} />}
     </div>
   );
 }

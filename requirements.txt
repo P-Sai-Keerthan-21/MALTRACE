@@ -1,0 +1,19 @@
+# MALTRACE platform. Install with: python -m pip install -r requirements.txt
+# The lower bounds are the versions the test suite was last run with.
+-r static_analysis_engine/requirements.txt
+
+fastapi>=0.163.1
+uvicorn>=0.54.0
+python-multipart>=0.0.34
+pydantic>=2.14.3
+pydantic-settings>=2.16.3
+PyJWT>=2.15.1
+httpx>=0.28.1
+
+# Network capture analysis; without it the module reports itself unavailable
+dpkt>=1.9.8
+
+# Disk image analysis (The Sleuth Kit); without it the module reports itself unavailable.
+# Linux only here: Windows Smart App Control blocks the unsigned Windows build, and not every
+# Python version has one. On a Windows machine that allows it: python -m pip install pytsk3
+pytsk3>=20260715; sys_platform == "linux"

@@ -15,7 +15,10 @@ from .config import (
     MAX_UPLOAD_SIZE_BYTES,
     STATIC_ENGINE_DIR,
 )
-from .database import save_investigation, utc_now_iso
+from . import store
+from .analyzers.result import hide_report_paths
+from .analyzers.static import to_module_result
+from .database import db_session, get_user_by_username, save_investigation, utc_now_iso
 from .logging_config import logger
 
 # Ensure static_analysis_engine is accessible
@@ -137,15 +140,11 @@ def _compute_sha256(file_path: Path) -> str:
     return h.hexdigest()
 
 
-def run_static_analysis(
-    file_path: Path,
-    original_filename: str,
-    submitted_by: Optional[str] = None,
-) -> Dict[str, Any]:
-    """
-    Executes the teammate's static analysis engine on the quarantined sample.
-    Saves the investigation (or failure record) to SQLite and enforces retention policy.
-    """
+ENGINE_ERROR_MESSAGE = "Static analysis engine encountered an error while parsing the sample."
+
+
+def analyze_sample(file_path: Path, original_filename: str) -> Dict[str, Any]:
+    """Run the static engine on a stored file. Only reads the file; never removes it."""
     config = AnalysisConfig(
         max_file_size_bytes=MAX_UPLOAD_SIZE_BYTES,
         min_string_length=4,
@@ -154,60 +153,55 @@ def run_static_analysis(
         enable_strings=True,
         enable_yara=True,
     )
-
-    retain_sample = settings.QUARANTINE_RETAIN_SAMPLES
-    quarantine_ref = file_path.name if retain_sample else None
-
-    try:
-        report = analyze_file(str(file_path), config)
-    except Exception as exc:
-        logger.error("Static analysis failed for %s: %s", original_filename, type(exc).__name__)
-        # Record failed analysis for auditability without leaking internal paths
-        fail_id = uuid.uuid4().hex
-        try:
-            sha256 = _compute_sha256(file_path) if file_path.exists() else "N/A"
-            size_bytes = file_path.stat().st_size if file_path.exists() else 0
-        except OSError:
-            sha256, size_bytes = "N/A", 0
-
-        error_msg = "Static analysis engine encountered an error while parsing the sample."
-        fail_report = {
-            "analysis_id": fail_id,
-            "status": "error",
-            "analyzed_at_utc": utc_now_iso(),
-            "analysis_duration_ms": 0.0,
-            "file": {"name": original_filename, "size_bytes": size_bytes},
-            "hashes": {"sha256": sha256},
-            "file_type": {"type": "unknown"},
-            "summary": {"verdict": "analysis_failed", "highest_severity": "info", "yara_match_count": 0},
-            "error": error_msg,
-        }
-        save_investigation({
-            "id": fail_id,
-            "filename": original_filename,
-            "sha256": sha256,
-            "file_size": size_bytes,
-            "file_type": "unknown",
-            "verdict": "analysis_failed",
-            "highest_severity": "info",
-            "yara_match_count": 0,
-            "iocs_count": 0,
-            "status": "error",
-            "duration_ms": 0.0,
-            "created_at": fail_report["analyzed_at_utc"],
-            "report": fail_report,
-            "submitted_by": submitted_by,
-            "quarantine_path": None,
-            "error_message": error_msg,
-        })
-        _safe_unlink(file_path)
-        raise RuntimeError(error_msg) from exc
-
-    # Ensure display name is the investigator's original filename, not the quarantine path
+    report = analyze_file(str(file_path), config, declared_name=original_filename)
+    stored = [str(file_path), str(Path(file_path).resolve())]
+    hide_report_paths(report, [(location, "<stored file>") for location in stored]
+                      + [(location.replace("\\", "\\\\"), "<stored file>") for location in stored])
+    # Ensure display name is the investigator's original filename, not the storage path
     if isinstance(report.get("file"), dict):
         report["file"]["name"] = original_filename
         report["file"].pop("path", None)
+    return report
 
+
+def failure_record(sha256: str, size_bytes: int, original_filename: str,
+                   submitted_by: Optional[str]) -> Dict[str, Any]:
+    """History entry for an analysis the engine could not complete."""
+    fail_id = uuid.uuid4().hex
+    fail_report = {
+        "analysis_id": fail_id,
+        "status": "error",
+        "analyzed_at_utc": utc_now_iso(),
+        "analysis_duration_ms": 0.0,
+        "file": {"name": original_filename, "size_bytes": size_bytes},
+        "hashes": {"sha256": sha256},
+        "file_type": {"type": "unknown"},
+        "summary": {"verdict": "analysis_failed", "highest_severity": "info", "yara_match_count": 0},
+        "error": ENGINE_ERROR_MESSAGE,
+    }
+    return {
+        "id": fail_id,
+        "filename": original_filename,
+        "sha256": sha256,
+        "file_size": size_bytes,
+        "file_type": "unknown",
+        "verdict": "analysis_failed",
+        "highest_severity": "info",
+        "yara_match_count": 0,
+        "iocs_count": 0,
+        "status": "error",
+        "duration_ms": 0.0,
+        "created_at": fail_report["analyzed_at_utc"],
+        "report": fail_report,
+        "submitted_by": submitted_by,
+        "quarantine_path": None,
+        "error_message": ENGINE_ERROR_MESSAGE,
+    }
+
+
+def build_record(report: Dict[str, Any], original_filename: str, submitted_by: Optional[str],
+                 quarantine_ref: Optional[str] = None) -> Dict[str, Any]:
+    """The ``investigations`` row for an engine report."""
     iocs_data = (report.get("strings") or {}).get("iocs") or {}
     total_iocs = sum(len(v) for v in iocs_data.values() if isinstance(v, list))
 
@@ -215,7 +209,7 @@ def run_static_analysis(
     summary = report.get("summary") or {}
     file_type = (report.get("file_type") or {}).get("type") or "unknown"
 
-    record = {
+    return {
         "id": report.get("analysis_id") or uuid.uuid4().hex,
         "filename": original_filename,
         "sha256": hashes.get("sha256") or "N/A",
@@ -236,7 +230,69 @@ def run_static_analysis(
         "error_message": None,
     }
 
-    save_investigation(record)
+
+def _link(conn, record: Dict[str, Any], report: Optional[Dict[str, Any]], user_id: Optional[str]) -> None:
+    """Evidence, submission, job and findings for a history entry, as the migration links older ones."""
+    sha256 = (record["sha256"] or "").lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", sha256):
+        return
+    user = {"id": user_id, "username": record["submitted_by"]}
+    evidence_id, _known = store.upsert_evidence(
+        conn, sha256, record.get("sha1"), record.get("md5"), record.get("file_size") or 0, None)
+    if record.get("quarantine_path"):
+        store.clear_purge_mark(conn, evidence_id)
+    store.add_submission(conn, evidence_id, None, record["filename"], "file", user, submission_id=record["id"])
+    store.create_job(conn, record["id"], "static", user, status="running", job_id=record["id"])
+    if report is not None:
+        store.write_findings(conn, record["id"], to_module_result(report))
+    status = record["status"] if record["status"] in ("success", "partial") else "failed"
+    store.finish_job(conn, record["id"], status,
+                     ENGINE_ERROR_MESSAGE if status == "failed" else None, record["id"])
+
+
+def _save_and_link(record: Dict[str, Any], report: Optional[Dict[str, Any]] = None) -> None:
+    """Save a history entry from the original routes together with the shared records.
+
+    If linking fails the history entry is still saved, and the next server start links it.
+    """
+    try:
+        user = get_user_by_username(record["submitted_by"]) if record["submitted_by"] else None
+        with db_session() as conn:
+            save_investigation(record, conn)
+            _link(conn, record, report, user["id"] if user else None)
+    except Exception as exc:
+        logger.error("Could not link investigation %s: %s", record["id"][:8], type(exc).__name__)
+        save_investigation(record)
+
+
+def run_static_analysis(
+    file_path: Path,
+    original_filename: str,
+    submitted_by: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Executes the teammate's static analysis engine on the quarantined sample.
+    Saves the investigation (or failure record) to SQLite and enforces retention policy.
+    """
+    retain_sample = settings.QUARANTINE_RETAIN_SAMPLES
+
+    try:
+        report = analyze_sample(file_path, original_filename)
+    except Exception as exc:
+        logger.error("Static analysis failed for %s: %s", original_filename, type(exc).__name__)
+        # Record failed analysis for auditability without leaking internal paths
+        try:
+            sha256 = _compute_sha256(file_path) if file_path.exists() else "N/A"
+            size_bytes = file_path.stat().st_size if file_path.exists() else 0
+        except OSError:
+            sha256, size_bytes = "N/A", 0
+        _save_and_link(failure_record(sha256, size_bytes, original_filename, submitted_by))
+        _safe_unlink(file_path)
+        raise RuntimeError(ENGINE_ERROR_MESSAGE) from exc
+
+    record = build_record(report, original_filename, submitted_by,
+                          file_path.name if retain_sample else None)
+    _save_and_link(record, report)
 
     if not retain_sample:
         _safe_unlink(file_path)
@@ -245,7 +301,7 @@ def run_static_analysis(
         "Analysis complete: id=%s file=%s type=%s verdict=%s user=%s",
         record["id"][:8],
         original_filename,
-        file_type,
+        record["file_type"],
         record["verdict"],
         submitted_by or "system",
     )

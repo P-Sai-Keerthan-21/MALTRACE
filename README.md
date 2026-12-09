@@ -1,186 +1,256 @@
-# Automated Malware Analysis & Threat Intelligence Platform
-### National Cyber Crime Investigation & Forensic Hackathon — Review Milestone 1
+# Automated Malware Analysis & Threat Intelligence Platform (MALTRACE)
+### National Cyber Crime Investigation & Forensic Hackathon
 
-An enterprise-grade, dark-themed Security Operations Centre (SOC) web application built for cybercrime investigators, forensic analysts, and law enforcement teams. The platform automates triage, static binary dissection, cryptographic hash extraction, printable string & IOC identification, and heuristic YARA rule matching in a strictly non-executable quarantine environment.
+A dark-themed Security Operations Centre (SOC) web application for cybercrime investigators and forensic analysts. One server and one dashboard bring together:
 
----
+- **static analysis** of files (hashes, file type, strings and indicators, YARA),
+- **network capture analysis**,
+- **disk image forensics**,
+- **dynamic analysis** in your own CAPEv2 sandbox,
 
-## 1. Architectural Overview
-
-```
-                      +---------------------------------------------+
-                      |           Browser / Investigator UI         |
-                      |  React 19 + Tailwind CSS + Lucide Icons     |
-                      +---------------------------------------------+
-                                             |
-                                  REST API / HTTP (Port 8000)
-                                             |
-                      +---------------------------------------------+
-                      |         FastAPI Backend Application         |
-                      |      Quarantine Isolation & Validation      |
-                      +---------------------------------------------+
-                               |                            |
-           (Persist Records)   |                            | (Read-Only Inspection)
-                               v                            v
-             +-------------------------+      +-------------------------------+
-             | SQLite Database Vault   |      | Native Static Analysis Engine |
-             | (data/investigations.db)|      | (Teammate's Python Module)    |
-             +-------------------------+      +-------------------------------+
-                                                            |
-                                      +---------------------+---------------------+
-                                      |                     |                     |
-                                      v                     v                     v
-                               [Hashing Engine]    [Parsers: PE/ELF/PDF/APK]  [YARA Scanner]
-                               SHA-256/SHA-1/MD5   Entropy, Sections, Symbols 23 Compiled Rules
-```
+and combine their results into cases, a shared indicator store, MITRE ATT&CK mappings, an explainable case assessment and downloadable reports. Uploaded files are treated as untrusted and are never executed on the server.
 
 ---
 
-## 2. Project Directory Structure
+## 1. Architecture
 
 ```
-Cybercrime project/
-├── backend/                             # Python FastAPI Backend Architecture
-│   ├── __init__.py
-│   ├── app.py                           # REST API Endpoints, Static File Serving, CORS
-│   ├── config.py                        # Path configurations & security limits (100MB max)
-│   ├── database.py                      # SQLite ORM: persistence, filtering, stats aggregation
-│   └── services.py                      # Quarantine isolation, file naming, analysis orchestrator
-├── data/
-│   ├── investigations.db                # SQLite database storing genuine investigation records
-│   └── quarantine_uploads/              # Non-executable staging area for untrusted samples
-├── frontend/                            # Modern Dark SOC Dashboard (React 19 + Vite)
-│   ├── dist/                            # Production pre-built assets served directly by backend
-│   ├── src/
-│   │   ├── components/                  # Reusable UI components
-│   │   │   ├── AnalysisProgress.jsx     # Multi-stage animated analysis indicator
-│   │   │   ├── AnalysisReport.jsx       # Comprehensive report with tabs, tables, copy buttons
-│   │   │   ├── Badge.jsx                # Verdict, severity, and file type badges
-│   │   │   ├── FileDropzone.jsx         # Drag-and-drop file upload & format validator
-│   │   │   ├── Header.jsx               # Navigation breadcrumb, SOC live status
-│   │   │   └── Sidebar.jsx              # Collapsible sidebar with navigation & status pill
-│   │   ├── views/                       # Application Views
-│   │   │   ├── OverviewView.jsx         # Executive dashboard with genuine stats & quick samples
-│   │   │   ├── StaticAnalysisView.jsx   # Core upload, analysis runner & report presentation
-│   │   │   ├── DynamicAnalysisView.jsx  # Milestone 2 roadmap & architectural lifecycle
-│   │   │   ├── HistoryView.jsx          # Searchable, filterable persistent investigation vault
-│   │   │   ├── ThreatIntelView.jsx      # Milestone 3 STIX 2.1 / TAXII sharing blueprint
-│   │   │   └── SettingsView.jsx         # Engine parameters, YARA rules repository & health
-│   │   ├── api.js                       # API client
-│   │   ├── utils.js                     # Byte formatting, hash truncation, clipboard utils
-│   │   ├── App.jsx                      # Main state container and view router
-│   │   └── index.css                    # Tailwind CSS dark cybersecurity SOC styling
-│   ├── package.json
-│   └── vite.config.js
-├── static_analysis_engine/              # Teammate's Completed Static Malware Analysis Module
-│   ├── analyzer/                        # Engine modules
-│   │   ├── parsers/                     # PE, ELF, PDF, APK format dissectors
-│   │   ├── config.py                    # Analysis configuration & thresholds
-│   │   ├── engine.py                    # Central pipeline orchestrator (analyze_file)
-│   │   ├── file_info.py                 # Shannon entropy, permissions, timestamps
-│   │   ├── file_type.py                 # Magic-byte file type classifier
-│   │   ├── hashing.py                   # Streaming SHA-256, SHA-1, MD5
-│   │   ├── strings_extractor.py         # ASCII / UTF-16 strings, IOC discovery
-│   │   └── yara_scanner.py              # yara-python scanner with isolated compilation
-│   ├── rules/                           # 23 YARA rules across 6 rule files
-│   ├── samples/                         # Real test samples (PE, ELF, PDF, APK, IOC, Clean)
-│   ├── tests/                           # Teammate's 52 unit/integration tests (all passing)
-│   ├── integration_example.py           # Teammate's reference integration guide
-│   ├── main.py                          # CLI runner
-│   └── requirements.txt
-├── run_server.py                        # Unified single-command launcher (Backend + Frontend)
-├── tests_backend.py                     # Automated 12-stage integration test suite
-└── README.md
+            Browser: React dashboard (served by the same server)
+                                   |
+                         HTTPS/HTTP, Bearer token
+                                   |
+   +---------------------------------------------------------------+
+   | FastAPI application                                           |
+   |  upload guard, security headers, CORS, rate limits, auth      |
+   |  routers: evidence, cases, jobs, modules, iocs, reports, audit|
+   |  original static analysis routes (/api/analyze, /api/analyses)|
+   +---------------------------------------------------------------+
+        |                      |                         |
+        v                      v                         v
+  Evidence store         Job queue (SQLite)        SQLite database
+  data/evidence/         dispatcher threads        data/investigations.db
+  read-only, by SHA-256        |                   cases, evidence, jobs,
+                               |                   results, indicators,
+        +----------------------+------------------+ matches, ATT&CK, reports,
+        |                      |                  | audit (append-only)
+        v                      v                  v
+  Static engine          Child processes      Sandbox poller thread
+  (in the server)        with time and        -> your CAPEv2 server
+  hashes, strings,       memory limits:       (the file runs only there,
+  YARA                   network captures,     after confirmation)
+                         disk images,
+                         sandbox reports
+```
+
+Every module's output is reduced to one shape (a `ModuleResult`), so indicators, YARA matches, ATT&CK mappings, the case assessment and reports work the same for all of them. The design and the reasons behind it are in [docs/INTEGRATION_ARCHITECTURE.md](docs/INTEGRATION_ARCHITECTURE.md).
+
+**Workflow:** upload evidence (optionally into a case) → it is validated, hashed and stored → the module for its kind runs (static for files, network for captures, disk for images) → dynamic analysis runs only when an analyst asks for it and confirms → indicators, matches and mappings are combined → the case shows a verdict with its reasons → a report is generated.
+
+---
+
+## 2. Features
+
+| Feature | Status | Notes |
+| :--- | :--- | :--- |
+| Static malware analysis | **Working** | Hashes, file type by magic bytes, entropy, PE/ELF/PDF/APK/ZIP parsing, ASCII and UTF-16 strings, indicators, 23 YARA rules in 6 files |
+| Original static workflow (upload, bundled samples, history, JSON export) | **Working, unchanged** | |
+| Evidence store and cases | **Working** | Content-addressed, read-only storage; every evidence upload belongs to a case (analyses from the original static routes have none) |
+| Analysis jobs | **Working** | Queued, run by worker threads, followed in the dashboard, resumed or failed safely after a restart |
+| Network capture analysis | **Working** | PCAP and PCAPNG; connections, DNS, unencrypted HTTP, indicators and heuristic findings. No TCP reassembly or TLS inspection |
+| Disk image forensics | **Working on Linux** | RAW images (`.dd`, `.img`, `.raw`): partitions, file listing, per-file static analysis. Needs `pytsk3`, which Windows Smart App Control blocks; on such Windows machines the module reports itself unavailable |
+| Dynamic sandbox analysis | **Needs your own CAPEv2 server; never tried against a real one** | Tested against a stand-in that answers like CAPE's API. Off until the `SANDBOX_*` settings are filled in |
+| Indicator store | **Working** | Each indicator once, with every file and module it was seen in; hashes linked to stored evidence |
+| MITRE ATT&CK mapping | **Working** | A reviewed table: static rules give *capability*, traffic and sandbox findings give *observed* |
+| Case assessment | **Working** | Highest verdict with its reasons and what ran; no numeric score, by design |
+| Reports | **Working** | Stored snapshots of a case as JSON and HTML (escaped, indicators defanged) |
+| Audit trail | **Working** | Append-only; administrators can read it through the API (no dashboard view) |
+| STIX/TAXII sharing, E01/VMDK images | **Not implemented** | |
+
+---
+
+## 3. Technology stack
+
+| Part | Technology |
+| :--- | :--- |
+| Server | Python 3.12, FastAPI, Uvicorn, Pydantic v2, PyJWT |
+| Database | SQLite (WAL mode), versioned migrations in `backend/migrations/` |
+| Static engine | `static_analysis_engine/`: pefile, pyelftools, pypdf, yara-python |
+| Network | dpkt |
+| Disk | pytsk3 (The Sleuth Kit) |
+| Sandbox client | httpx, CAPEv2 REST API (`apiv2`) |
+| Dashboard | React 19, Vite, Tailwind CSS 4, lucide-react |
+| Tests | pytest, Node's built-in test runner, oxlint |
+
+---
+
+## 4. Directory structure
+
+```
+├── backend/
+│   ├── app.py                  # FastAPI app, original routes, middleware, dashboard serving
+│   ├── config.py               # Settings (read from .env and the environment)
+│   ├── routers/                # Cases, evidence, jobs and modules, indicators, reports, audit
+│   ├── analyzers/              # Static adapter, network, disk, dynamic (CAPE client and report reader)
+│   ├── intel/                  # ATT&CK table and case assessment
+│   ├── evidence.py, jobs.py, sandbox.py, worker.py, store.py, reports.py, report_html.py
+│   ├── upload_guard.py, security_headers.py, rate_limit.py, auth.py, audit.py
+│   └── migrations/             # Schema migrations and their command line
+├── frontend/                   # React dashboard (src/, tests/); `npm run build` writes dist/
+├── static_analysis_engine/     # The static analysis engine, its rules, samples and tests
+├── docs/                       # Audit, architecture, schema, API, test report
+├── data/                       # Created at run time: database, evidence, backups (not in git)
+├── run_server.py               # Starts the server
+├── start_platform.bat          # Windows: starts the server and opens the browser
+├── run_tests.bat               # Windows: every test suite against a temporary folder
+└── tests_*.py                  # Platform tests
 ```
 
 ---
 
-## 3. Teammate's Module Integration
+## 5. Installation
 
-The application integrates the teammate's static analysis module directly without modification:
+**Prerequisites:** Python 3.12, and Node.js 18 or later to build the dashboard (`frontend/dist/` is not kept in git).
 
-1. **Entry Point Reused**: `from analyzer import AnalysisConfig, analyze_file`
-2. **Untrusted Input Protection**: Uploaded files are placed in a quarantined folder (`data/quarantine_uploads/`) under randomized UUID prefixes and opened strictly as data buffers in read-only mode (`rb`).
-3. **Never Executed**: The sample is never executed, imported, or executed as code on the host.
-4. **All Output Stages Integrated**:
-   - **Hashes**: SHA-256 (primary identifier), SHA-1, MD5, and exact bytes hashed with 1-click clipboard copy.
-   - **File Info**: Shannon entropy computation, high entropy threshold detection (> 7.2) for packed/encrypted malware, permissions, and UTC timestamps.
-   - **Magic-Byte File Identification**: Windows PE (`.exe`, `.dll`, `.sys`), Linux ELF (`.elf`, `.so`), PDF (`.pdf`), Android APK (`.apk`), ZIP archives, and generic text.
-   - **Printable Strings & IOCs**: ASCII & UTF-16LE strings with offsets, search filtering, and automated extraction of URLs, IPv4 addresses, domains, email addresses, Windows paths, Unix paths, registry keys, and suspicious Windows API calls.
-   - **YARA Detection**: Scans against 23 rules across 6 rule sets (`pe_suspicious.yar`, `elf_suspicious.yar`, `pdf_suspicious.yar`, `android_suspicious.yar`, `generic_suspicious.yar`, `test_markers.yar`).
-   - **Evidence-Based Summary**: Distinguishes confirmed observations, suspicious indicators, and undetermined runtime behaviors.
-
----
-
-## 4. Setup and Running Instructions
-
-### Prerequisites
-- Python 3.12 (64-bit recommended)
-- Node.js v18+ (only if rebuilding frontend assets; pre-built bundle is already included in `frontend/dist`)
-
-### Step 1: Install Python Dependencies
 ```powershell
-# Using the existing virtual environment:
-& "static_analysis_engine\.venv\Scripts\python.exe" -m pip install fastapi uvicorn python-multipart httpx
+# 1. Python packages (into the engine's virtual environment, or any Python 3.12)
+python -m venv static_analysis_engine\.venv
+& "static_analysis_engine\.venv\Scripts\python.exe" -m pip install -r requirements.txt
 
-# Or using your system Python:
-python -m pip install -r static_analysis_engine/requirements.txt fastapi uvicorn python-multipart httpx
+# 2. The dashboard
+cd frontend
+npm ci
+npm run build
+cd ..
+
+# 3. Settings
+Copy-Item .env.example .env
 ```
 
-### Step 2: Run Teammate's Test Suite
-To confirm the teammate's static analysis engine passes all internal tests:
+`requirements.txt` installs `pytsk3` on Linux only. On Windows the disk module stays unavailable unless you install `pytsk3` yourself and Windows allows it to load.
+
+---
+
+## 6. Environment configuration
+
+Settings are read from `.env` (copy `.env.example`) and from environment variables. The most important:
+
+| Setting | Default | Purpose |
+| :--- | :--- | :--- |
+| `ENVIRONMENT` | `development` | `production` refuses weak or missing secrets, requires https to the sandbox and hides the interactive API docs |
+| `HOST`, `PORT` | `127.0.0.1`, `8000` | Where the server listens |
+| `JWT_SECRET_KEY` | generated per start in development | Required in production; without it sessions end when the server restarts |
+| `DEFAULT_ADMIN_USERNAME`, `DEFAULT_ADMIN_PASSWORD`, `DEFAULT_ANALYST_USERNAME`, `DEFAULT_ANALYST_PASSWORD` | `admin`, `analyst`; development fallback passwords | Accounts created on first start. Set strong passwords; production requires them |
+| `ALLOWED_ORIGINS` | local dashboard addresses | CORS origins |
+| `DATA_DIR`, `DATABASE_PATH`, `UPLOADS_DIR`, `LOG_DIR` | `data/`, `data/investigations.db`, `data/quarantine_uploads/`, `logs/` | Where data and logs live |
+| `MAX_UPLOAD_SIZE_BYTES`, `MAX_PCAP_SIZE_BYTES`, `MAX_DISK_IMAGE_SIZE_BYTES` | 100 MB, 200 MB, 1 GB | Upload limit for each kind |
+| `JOB_WORKERS` | 2 | Worker threads for queued jobs |
+| `NETWORK_TIMEOUT_SECONDS`, `NETWORK_MAX_PACKETS`, `DISK_TIMEOUT_SECONDS`, `WORKER_MEMORY_LIMIT_MB` | 300, 500,000, 1800, 1024 | Limits for analysis child processes |
+| `RATE_LIMIT_ANALYZE_PER_MINUTE`, `RATE_LIMIT_AUTH_PER_MINUTE` | 15, 20 | Per client address |
+| `TRUST_PROXY_HEADERS` | `false` | Believe `X-Forwarded-For` only behind your own reverse proxy |
+| `QUARANTINE_RETAIN_SAMPLES`, `QUARANTINE_RETENTION_HOURS` | `true`, 168 | Keep stored files after analysis (needed for later dynamic runs); quarantine retention for the original routes |
+| `SANDBOX_ENABLED`, `SANDBOX_API_URL`, `SANDBOX_API_KEY` | off | Your CAPEv2 server. Use https |
+| `SANDBOX_NETWORK_ROUTE` | `none` | CAPE route for the sample's traffic; `none` gives it no way out |
+| `SANDBOX_TIMEOUT_SECONDS`, `SANDBOX_MAX_WAIT_SECONDS`, `SANDBOX_MAX_FILE_BYTES` | 120, 1800, 100 MB | Run time, wait for the report, file limit |
+| `SANDBOX_VERIFY_TLS`, `SANDBOX_CA_BUNDLE` | `true`, empty | Certificate checking (cannot be off in production) and a private CA |
+
+The full list with comments is in `.env.example`.
+
+---
+
+## 7. Database setup
+
+There is nothing to create by hand. On start the server opens `DATABASE_PATH` (creating it if needed) and, if the schema is older than the code, **copies the database to a `backups` folder next to it first** (`data/backups/` by default) and then upgrades it. Existing investigations and users are kept and linked into the new tables. Details: [docs/UNIFIED_DATABASE_SCHEMA.md](docs/UNIFIED_DATABASE_SCHEMA.md).
+
+To check or change the schema version yourself:
+
 ```powershell
-& "static_analysis_engine\.venv\Scripts\python.exe" -m pytest "static_analysis_engine\tests"
-# Output: 52 passed in 2.42s
+& "static_analysis_engine\.venv\Scripts\python.exe" -m backend.migrations status
+& "static_analysis_engine\.venv\Scripts\python.exe" -m backend.migrations upgrade
+& "static_analysis_engine\.venv\Scripts\python.exe" -m backend.migrations downgrade
 ```
 
-### Step 3: Run Backend & Full Integration Test Suite
-```powershell
-& "static_analysis_engine\.venv\Scripts\python.exe" tests_backend.py
-# Output: ALL 12 VERIFICATION & INTEGRATION TESTS PASSED!
-```
+`downgrade` removes the new tables and everything held only in them (cases, non-static results, reports, audit events); original investigations, strings and users are kept. Add `--database PATH` to work on another file.
 
-### Step 4: Launch Application Server
-To start the unified web application on `http://127.0.0.1:8000`:
+---
+
+## 8. Running
+
 ```powershell
 & "static_analysis_engine\.venv\Scripts\python.exe" run_server.py
 ```
 
-Open your browser to:
-- **Application Dashboard**: [http://127.0.0.1:8000](http://127.0.0.1:8000)
-- **Interactive REST API Docs (Swagger)**: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
+Or on Windows, `start_platform.bat` starts the same server and opens the browser.
 
-*(Optional) To run the frontend in Vite live hot-reload development mode:*
+- **Dashboard:** http://127.0.0.1:8000 (sign in with the accounts from section 6)
+- **API:** http://127.0.0.1:8000/api, documented in [docs/API_DOCUMENTATION.md](docs/API_DOCUMENTATION.md)
+- **Interactive API docs (development only):** http://127.0.0.1:8000/docs
+
+To work on the dashboard with live reload, keep the server running and start Vite (it forwards `/api` to port 8000):
+
 ```powershell
 cd frontend
 npm run dev
-# Vite runs at http://localhost:5173 with API proxy to port 8000
 ```
 
----
-
-## 5. Feature Status: Milestone 1 vs. Future Milestones
-
-| Feature / Capability | Status | Description |
-| :--- | :---: | :--- |
-| **Static Malware Analysis** | **FUNCTIONAL** | Safe disassembly, hashing, metadata, strings, and YARA evaluation |
-| **File Drag & Drop Upload** | **FUNCTIONAL** | Client-side size & format validation, safe quarantine upload |
-| **1-Click Test Samples** | **FUNCTIONAL** | Bundled PE, ELF, PDF, APK, IOC, and Clean samples for review demos |
-| **Shannon Entropy Gauge** | **FUNCTIONAL** | Detects packing and cryptographic obfuscation (> 7.2 threshold) |
-| **Strings & IOC Discovery** | **FUNCTIONAL** | Real-time search filter for ASCII/UTF-16LE, URLs, IPs, paths, registry keys |
-| **Suspicious API Profiling** | **FUNCTIONAL** | Categorizes APIs by process injection, anti-analysis, persistence, network |
-| **YARA Signature Detection** | **FUNCTIONAL** | 23 compiled rules with severity, tags, and string hit offsets |
-| **Persistent Investigation Vault** | **FUNCTIONAL** | SQLite-backed history accessible across application restarts |
-| **JSON Forensic Report Export** | **FUNCTIONAL** | Full static report downloadable as structured JSON |
-| **Dynamic Sandbox Analysis** | **ROADMAP (M2)** | KVM/QEMU guest execution, kernel hooking, and live network capture |
-| **Threat Intelligence & STIX/TAXII** | **ROADMAP (M3)** | OASIS STIX 2.1 object generation and TAXII 2.1 intelligence sharing |
+Run one server process only: the job queue and rate limits are not shared between processes.
 
 ---
 
-## 6. Security & Safety Model
+## 9. Testing
 
-1. **Strict Non-Execution Guarantee**: Uploaded binaries are never executed, loaded into memory as runnable libraries, or interpreted by the host OS.
-2. **Quarantine Isolation**: Uploads are renamed with randomized UUIDs and stored in `data/quarantine_uploads/`.
-3. **Path Traversal Protection**: Filenames undergo strict sanitization (`re.sub(r'[\x00-\x1f\x7f]', '', base)` and stripping path traversal characters).
-4. **Size Containment**: Maximum upload size is strictly capped at 100 MB.
-5. **No Stack Trace Leakage**: Server errors are caught and sanitized to prevent internal path disclosure.
+```powershell
+.\run_tests.bat
+```
+
+This runs:
+
+- the 12 integration checkpoints,
+- every pytest suite (static engine, platform, migrations, modules, workflow, security, concurrency),
+- the dashboard's client tests, lint and production build.
+
+It uses a new temporary folder for the database, evidence and logs, so your own `data/` folder is never touched. To use a different interpreter, set `PYTHON_EXE` first.
+
+Do not run `tests_backend.py` or the pytest files without pointing `DATA_DIR`, `DATABASE_PATH`, `UPLOADS_DIR` and `LOG_DIR` at a scratch folder: importing the app migrates the configured database, and some tests write records.
+
+The disk tests need `pytsk3`; on Windows they are skipped and on Linux they run. Latest results, coverage and what is not verified: [docs/INTEGRATION_TEST_REPORT.md](docs/INTEGRATION_TEST_REPORT.md).
+
+---
+
+## 10. Security and safety model
+
+1. **Strict Non-Execution Guarantee**: Uploaded files are never executed, loaded into memory as runnable libraries, or interpreted by the host OS. Dynamic analysis runs a file only in a separately configured CAPEv2 sandbox, only after an analyst confirms it, with outbound traffic routed `none` unless configured otherwise.
+2. **Evidence Storage**: Evidence is stored once per SHA-256 under `data/evidence/`, read-only, named only by its hash, and never served back. The original upload route keeps its randomized names in `data/quarantine_uploads/`.
+3. **Path Traversal Protection**: Filenames undergo strict sanitization; stored names come from hashes; files extracted from disk images get generated names and are deleted after analysis.
+4. **Size Containment**: Per-kind limits (100 MB files, 200 MB captures, 1 GB disk images by default), enforced while streaming; uploads without a valid token or over the limit are refused before the body is read.
+5. **Contained Parsing**: Captures, disk images and sandbox reports are parsed in child processes with time and memory limits. This is resource containment, not a security sandbox.
+6. **No Internal Detail Leakage**: Server errors are sanitized; server paths are removed from analysis messages; the sandbox address, token and raw errors never reach API clients.
+7. **Access Control and Audit**: Every API route except health and login needs a token; destructive and audit routes need an administrator. Logins, uploads, job requests, sandbox submissions, reports, exports, deletions and purges are recorded in an append-only audit table.
+8. **Browser Protections**: Every response carries `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and a Content Security Policy; the dashboard may load only its own scripts; report downloads are sandboxed attachments.
+
+Remaining risks are listed in [docs/INTEGRATION_ARCHITECTURE.md](docs/INTEGRATION_ARCHITECTURE.md), section 20 (Phase 7).
+
+---
+
+## 11. The static analysis engine
+
+The platform uses the teammate's static analysis engine (`static_analysis_engine/`) through its entry point, `from analyzer import AnalysisConfig, analyze_file`. The one change made to it during integration (in `engine.py`, `file_type.py` and `file_info.py`) passes the original file name to the engine, so it can report a file whose content does not match its extension. The contributed disk forensics package was added as `analyzer/disk/`. What it produces:
+
+- **Hashes**: SHA-256 (primary identifier), SHA-1, MD5.
+- **File information**: Shannon entropy with a high-entropy flag (> 7.2) for packed or encrypted content, size and timestamps.
+- **File type by magic bytes**: Windows PE, Linux ELF, PDF, Android APK, ZIP archives and generic text.
+- **Strings and indicators**: ASCII and UTF-16LE strings with offsets; URLs, IPv4 addresses, domains, email addresses, Windows and Unix paths, registry keys and suspicious Windows API names.
+- **YARA**: 23 rules in 6 rule files (`pe_suspicious.yar`, `elf_suspicious.yar`, `pdf_suspicious.yar`, `android_suspicious.yar`, `generic_suspicious.yar`, `test_markers.yar`).
+- **Summary**: a verdict and highest severity, separating observations from what static analysis cannot determine.
+
+---
+
+## 12. Documentation
+
+| Document | Contents |
+| :--- | :--- |
+| [docs/INTEGRATION_AUDIT.md](docs/INTEGRATION_AUDIT.md) | The audit before integration, and what became of each finding |
+| [docs/INTEGRATION_ARCHITECTURE.md](docs/INTEGRATION_ARCHITECTURE.md) | Design, module inputs and limits, workflow, security review, notes on each phase |
+| [docs/UNIFIED_DATABASE_SCHEMA.md](docs/UNIFIED_DATABASE_SCHEMA.md) | Tables, migration, back-fill and rollback |
+| [docs/API_DOCUMENTATION.md](docs/API_DOCUMENTATION.md) | Every API route |
+| [docs/INTEGRATION_TEST_REPORT.md](docs/INTEGRATION_TEST_REPORT.md) | Test results on Windows and Linux |
+| [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md) | Summary of the integration |
