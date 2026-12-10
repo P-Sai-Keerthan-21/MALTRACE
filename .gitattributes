@@ -1,0 +1,5 @@
+# Shell scripts must keep Unix line endings, even in a Windows checkout
+*.sh text eol=lf
+Dockerfile text eol=lf
+# Windows scripts keep Windows line endings
+*.bat text eol=crlf
