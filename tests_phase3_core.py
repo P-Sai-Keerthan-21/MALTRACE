@@ -8,6 +8,7 @@ import io
 import json
 import os
 import sqlite3
+import stat
 import struct
 import time
 from pathlib import Path
@@ -75,7 +76,8 @@ def test_upload_is_stored_by_its_hash_and_read_only(platform):
     assert result["sha256"] == digest
     assert result["already_known"] is False
     assert stored.read_bytes() == b"hello evidence"
-    assert not os.access(stored, os.W_OK)
+    # The permission bits, not os.access: root may write to any file whatever its mode
+    assert stored.stat().st_mode & (stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH) == 0
     assert platform.query("SELECT sha1, md5, size_bytes, stored_path FROM evidence_files") == [
         (hashlib.sha1(b"hello evidence").hexdigest(), hashlib.md5(b"hello evidence").hexdigest(), 14,
          f"{digest[:2]}/{digest}.quarantine")]

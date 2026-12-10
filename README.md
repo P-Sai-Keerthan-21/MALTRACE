@@ -102,6 +102,9 @@ Every module's output is reduced to one shape (a `ModuleResult`), so indicators,
 ├── run_server.py               # Starts the server
 ├── start_platform.bat          # Windows: starts the server and opens the browser
 ├── run_tests.bat               # Windows: every test suite against a temporary folder
+├── setup_ubuntu.sh             # Ubuntu: one-time setup (Python packages, dashboard, .env)
+├── start_platform.sh           # Linux: starts the server and opens the browser
+├── run_tests.sh                # Linux: every test suite against a temporary folder
 └── tests_*.py                  # Platform tests
 ```
 
@@ -109,7 +112,9 @@ Every module's output is reduced to one shape (a `ModuleResult`), so indicators,
 
 ## 5. Installation
 
-**Prerequisites:** Python 3.12, and Node.js 18 or later to build the dashboard (`frontend/dist/` is not kept in git).
+**Prerequisites:** Python 3.12 or later, and Node.js 20.19+ or 22.12+ to build the dashboard (`frontend/dist/` is not kept in git).
+
+On **Ubuntu**, follow [Installing on Ubuntu](#installing-on-ubuntu) below instead.
 
 ```powershell
 # 1. Python packages (into the engine's virtual environment, or any Python 3.12)
@@ -127,6 +132,22 @@ Copy-Item .env.example .env
 ```
 
 `requirements.txt` installs `pytsk3` on Linux only. On Windows the disk module stays unavailable unless you install `pytsk3` yourself and Windows allows it to load.
+
+### Installing on Ubuntu
+
+On Ubuntu every analysis module runs natively, disk forensics included, without Docker. From the project folder:
+
+```bash
+sudo apt update && sudo apt install -y python3 python3-venv python3-dev build-essential nodejs npm
+./setup_ubuntu.sh       # Python environment, dashboard build, and a new .env
+./run_tests.sh          # optional: every test suite
+./start_platform.sh     # starts the server and opens http://127.0.0.1:8000
+```
+
+- `setup_ubuntu.sh` is safe to run again. It creates `.env` only if there is none, with a new random signing key and new passwords for `admin` and `analyst`: read them from `.env`.
+- `build-essential` and `python3-dev` compile `yara-python` where no ready-made build exists for your Python version.
+- Get the project with `git clone`. A `.venv`, `node_modules`, `data/` or `.env` copied from Windows doesn't belong on the new machine; if a Windows `.venv` or `node_modules` comes along anyway, the script replaces it.
+- If your own CAPE sandbox runs on the same machine, give CAPE's web interface another port than 8000 (for example 8090) and set `SANDBOX_API_URL=http://127.0.0.1:8090` in `.env`.
 
 ---
 
@@ -179,7 +200,7 @@ To check or change the schema version yourself:
 & "static_analysis_engine\.venv\Scripts\python.exe" run_server.py
 ```
 
-Or on Windows, `start_platform.bat` starts the same server and opens the browser.
+Or run `start_platform.bat` on Windows, or `./start_platform.sh` on Linux: both start the same server and open the browser.
 
 - **Dashboard:** http://127.0.0.1:8000 (sign in with the accounts from section 6)
 - **API:** http://127.0.0.1:8000/api, documented in [docs/API_DOCUMENTATION.md](docs/API_DOCUMENTATION.md)
@@ -217,7 +238,7 @@ The container runs as an ordinary user with all Linux capabilities dropped. Uplo
 .\run_tests.bat
 ```
 
-This runs:
+On Linux, `./run_tests.sh` runs the same suites:
 
 - the 12 integration checkpoints,
 - every pytest suite (static engine, platform, migrations, modules, workflow, security, concurrency),
