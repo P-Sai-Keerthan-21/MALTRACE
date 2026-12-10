@@ -15,9 +15,10 @@ if str(ROOT_DIR) not in sys.path:
 if str(STATIC_ENGINE_DIR) not in sys.path:
     sys.path.insert(0, str(STATIC_ENGINE_DIR))
 
-# Ensure venv site-packages if available
+# Ensure venv site-packages if available. Windows only: that folder holds Windows builds,
+# which break a Linux run (Docker, WSL) of the same project folder
 VENV_PACKAGES = STATIC_ENGINE_DIR / ".venv" / "Lib" / "site-packages"
-if VENV_PACKAGES.exists() and str(VENV_PACKAGES) not in sys.path:
+if sys.platform == "win32" and VENV_PACKAGES.exists() and str(VENV_PACKAGES) not in sys.path:
     sys.path.insert(0, str(VENV_PACKAGES))
 
 import uvicorn

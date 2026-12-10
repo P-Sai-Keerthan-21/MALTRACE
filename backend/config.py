@@ -1,8 +1,9 @@
+import json
 import secrets
 from pathlib import Path
-from typing import List, Optional
+from typing import Annotated, List, Optional
 from pydantic import Field, PrivateAttr, SecretStr, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 # Base project paths
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -78,7 +79,8 @@ class Settings(BaseSettings):
     WORKER_MEMORY_LIMIT_MB: int = Field(default=1024, ge=64)
 
     # CORS (Explicitly configured origins; no wildcard)
-    ALLOWED_ORIGINS: List[str] = Field(
+    # NoDecode: read as written, so .env can list origins separated by commas as well as in JSON
+    ALLOWED_ORIGINS: Annotated[List[str], NoDecode] = Field(
         default_factory=lambda: [
             "http://127.0.0.1:8000",
             "http://localhost:8000",
@@ -119,6 +121,8 @@ class Settings(BaseSettings):
     @classmethod
     def parse_allowed_origins(cls, v):
         if isinstance(v, str):
+            if v.strip().startswith("["):
+                return json.loads(v)
             return [origin.strip() for origin in v.split(",") if origin.strip()]
         return v
 

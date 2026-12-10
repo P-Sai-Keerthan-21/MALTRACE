@@ -25,7 +25,7 @@ export function formatDate(isoString) {
       second: '2-digit',
       hour12: false,
     });
-  } catch (e) {
+  } catch {
     return isoString;
   }
 }

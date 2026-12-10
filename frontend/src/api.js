@@ -75,7 +75,7 @@ export async function fetchStats() {
   return res.json();
 }
 
-export async function uploadAndAnalyze(file, onProgress) {
+export async function uploadAndAnalyze(file) {
   const formData = new FormData();
   formData.append('file', file);
 

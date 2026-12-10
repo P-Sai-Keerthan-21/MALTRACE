@@ -92,6 +92,22 @@ class CapeClient:
             if not complete:
                 destination.unlink(missing_ok=True)
 
+    def server_status(self) -> Optional[dict]:
+        """CAPE's own status: version, machines, tasks. ``None`` when the sandbox answers but does not
+        offer this call (switched off in its api.conf, or an older version)."""
+        try:
+            response = self._http.get("/apiv2/cuckoo/status/")
+        except httpx.HTTPError as exc:
+            raise self._unreachable(exc) from None
+        if response.status_code == 404:
+            return None
+        self._check(response)
+        body = self._decode(response.content)
+        if body.get("error"):
+            return None
+        data = body.get("data")
+        return data if isinstance(data, dict) else None
+
     # ----------------------------------------------------------------- answers
 
     def _json(self, method: str, url: str, **kwargs) -> Any:

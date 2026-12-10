@@ -2,16 +2,6 @@ import React, { useState, useRef } from 'react';
 import { UploadCloud, File, AlertCircle, X, ArrowRight, ShieldAlert } from 'lucide-react';
 import { formatBytes } from '../utils';
 
-// Supported extensions according to teammate's file_type.py & parsers
-const SUPPORTED_EXTENSIONS = [
-  '.exe', '.dll', '.sys', '.scr', '.ocx', // PE
-  '.elf', '.so', '.bin', '.o', '.ko',     // ELF
-  '.pdf',                                 // PDF
-  '.apk',                                 // APK
-  '.zip', '.jar',                         // ZIP
-  '.txt'                                  // IOC / Clean test text
-];
-
 const MAX_SIZE_BYTES = 100 * 1024 * 1024; // 100MB
 
 export default function FileDropzone({ onFileSelected, selectedFile, onClear, isAnalyzing, onAnalyze }) {
@@ -29,12 +19,7 @@ export default function FileDropzone({ onFileSelected, selectedFile, onClear, is
       return;
     }
 
-    // Check extension
-    const extMatch = file.name.match(/\.[^.]+$/);
-    const ext = extMatch ? extMatch[0].toLowerCase() : '';
-    
-    // Note: Teammate's magic bytes detector can also parse files without extension or extension mismatch,
-    // but we warn user if it's completely unparseable or unknown format.
+    // Any extension is accepted: the engine identifies the file by its content (magic bytes)
     onFileSelected(file);
   };
 
@@ -59,28 +44,6 @@ export default function FileDropzone({ onFileSelected, selectedFile, onClear, is
   const handleInputChange = (e) => {
     if (e.target.files && e.target.files.length > 0) {
       validateAndSet(e.target.files[0]);
-    }
-  };
-
-  // Quick review test sample generator / loader
-  const handleLoadSample = async (sampleName) => {
-    try {
-      setErrorMessage(null);
-      // Fetch sample from backend or static test file
-      const response = await fetch(`/api/health`); // quick check
-      // We can create a blob representing sample or trigger quick upload
-      // Let's create dummy File object with representative bytes or fetch sample
-      const res = await fetch(`/samples/${sampleName}`);
-      if (res.ok) {
-        const blob = await res.blob();
-        const file = new window.File([blob], sampleName, { type: 'application/octet-stream' });
-        validateAndSet(file);
-      } else {
-        // Fallback: trigger directly via server
-        setErrorMessage(`Could not load bundled sample directly.`);
-      }
-    } catch (e) {
-      setErrorMessage(`Failed to load sample: ${e.message}`);
     }
   };
 

@@ -263,3 +263,25 @@ def test_log_secret_redaction():
     assert "eyJhbGciOiJIUzI1NiJ9" not in record.msg
     assert "MySecret123" not in record.msg
     assert "[REDACTED]" in record.msg
+
+
+@pytest.mark.parametrize("line", [
+    # The comma-separated form .env.example uses
+    "ALLOWED_ORIGINS=http://127.0.0.1:8000,http://localhost:5173",
+    # The JSON list form
+    'ALLOWED_ORIGINS=["http://127.0.0.1:8000","http://localhost:5173"]',
+])
+def test_allowed_origins_read_from_env_file_in_both_forms(tmp_path, monkeypatch, line):
+    from backend.config import Settings
+    monkeypatch.delenv("ALLOWED_ORIGINS", raising=False)
+    env_file = tmp_path / ".env"
+    env_file.write_text(line + "\n", encoding="utf-8")
+    loaded = Settings(_env_file=str(env_file))
+    assert loaded.ALLOWED_ORIGINS == ["http://127.0.0.1:8000", "http://localhost:5173"]
+
+
+def test_env_example_loads_without_errors(monkeypatch):
+    from backend.config import BASE_DIR, Settings
+    monkeypatch.delenv("ALLOWED_ORIGINS", raising=False)
+    loaded = Settings(_env_file=str(BASE_DIR / ".env.example"))
+    assert "http://127.0.0.1:8000" in loaded.ALLOWED_ORIGINS

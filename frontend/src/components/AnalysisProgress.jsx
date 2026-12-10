@@ -60,7 +60,6 @@ export default function AnalysisProgress({ fileName }) {
         {STAGES.map((stage, idx) => {
           const isDone = idx < currentStageIndex;
           const isCurrent = idx === currentStageIndex;
-          const isPending = idx > currentStageIndex;
 
           return (
             <div
